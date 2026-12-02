@@ -2156,3 +2156,8 @@ footer {
   color: white;
   transform: rotate(90deg);
 }
+
+/* Product photo zoom on hover (like Alibaba) */
+.gmain{overflow:hidden;border-radius:12px;cursor:zoom-in}
+.gmain img{transition:transform .25s ease;will-change:transform}
+.gmain.zoomed{cursor:zoom-out}
