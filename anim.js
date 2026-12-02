@@ -203,3 +203,21 @@ var CZ_WEB3FORMS_KEY = "04fcb891-68cb-4cd4-8439-9cde912a765e";
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run); else run();
 })();
+
+/* Product photo zoom on hover, like Alibaba: move the mouse over the main photo to magnify it. */
+(function(){
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.querySelectorAll('.gallery .gmain').forEach(function(box){
+    var img = box.querySelector('img'); if(!img) return;
+    function zoom(ev){
+      var r = box.getBoundingClientRect();
+      var x = (ev.clientX - r.left) / r.width * 100, y = (ev.clientY - r.top) / r.height * 100;
+      img.style.transformOrigin = x.toFixed(1) + '% ' + y.toFixed(1) + '%';
+      img.style.transform = 'scale(2)';
+      box.classList.add('zoomed');
+    }
+    box.addEventListener('mousemove', zoom);
+    box.addEventListener('mouseenter', zoom);
+    box.addEventListener('mouseleave', function(){ img.style.transform = ''; img.style.transformOrigin = ''; box.classList.remove('zoomed'); });
+  });
+})();
