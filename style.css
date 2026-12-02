@@ -407,3 +407,8 @@ header.site{top:calc(env(safe-area-inset-top,0px) + 38px)}
 .tcard{content-visibility:auto;contain-intrinsic-size:auto 510px}
 @media (min-width:700px){.tcard{contain-intrinsic-size:auto 566px}}
 @media (min-width:1100px){.tcard{contain-intrinsic-size:auto 616px}}
+
+/* Product photo zoom on hover (like Alibaba) */
+.gmain{cursor:zoom-in}
+.gmain img{transition:transform .25s ease;will-change:transform}
+.gmain.zoomed{cursor:zoom-out}
