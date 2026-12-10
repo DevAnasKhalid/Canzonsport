@@ -1,0 +1,169 @@
+# =============================================================================
+# Sync canzonsport.com to Cloudflare R2
+# Repo:    DevAnasKhalid/Canzonsport (branch: main)
+# Bucket:  canzonsport-site
+# =============================================================================
+# WHAT IT DOES
+#   On every push to main, mirrors the repo (the whole website) into the R2
+#   bucket, so the Cloudflare Worker can serve the site from R2.
+#   First run = full upload of ~81,000 files (~5.5 GB). Later runs only
+#   upload files whose size changed (fast incremental sync).
+#
+# WHY aws-cli s3 sync (and not wrangler)
+#   Wrangler has no bulk-sync command: `wrangler r2 object put` uploads one
+#   file per call, so 81,000 files would need 81,000 separate calls. The AWS
+#   CLI `s3 sync` is built for exactly this: parallel uploads, --delete,
+#   --exclude/--include filters, and per-run --cache-control. R2 speaks the
+#   S3 API, so aws-cli works against the R2 endpoint unchanged.
+#   ubuntu-latest runners already have aws-cli v2 preinstalled.
+#
+# SECRETS (set in the repo: Settings -> Secrets and variables -> Actions)
+#   R2_ACCOUNT_ID        Cloudflare account ID (from the R2 overview page)
+#   R2_ACCESS_KEY_ID     From the R2 API token (Object Read & Write)
+#   R2_SECRET_ACCESS_KEY From the R2 API token (shown once at creation)
+#   Never put real values in this file.
+#
+# FREE TIER CHECK (measured 11 Dec 2026 from the GitHub API)
+#   Total: ~81,148 files, ~5.5 GB  ->  inside R2 free tier (10 GB storage)
+#   First sync: ~81,000 Class A writes  ->  inside free tier (1M / month)
+#   Later syncs: only changed files + a few hundred LIST calls
+#   Downloads from R2 (egress) are free.
+# =============================================================================
+
+name: Sync site to Cloudflare R2
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      full_resync:
+        description: "Re-upload EVERY file, ignoring size comparison (use after a change that kept the same file size)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One sync at a time. A second push waits instead of cancelling a running
+# sync, so the bucket is never left half-updated.
+concurrency:
+  group: r2-sync
+  cancel-in-progress: false
+
+env:
+  R2_BUCKET: canzonsport-site
+  AWS_REGION: auto
+  AWS_DEFAULT_REGION: auto
+  # R2's S3-compatible endpoint. The account ID comes from a secret so the
+  # same workflow works if the account ever changes.
+  AWS_ENDPOINT_URL_S3: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Check AWS CLI is available
+        run: aws --version
+
+      - name: Tune S3 transfer settings for 80k+ files
+        run: |
+          aws configure set default.s3.max_concurrent_requests 50
+          aws configure set default.s3.max_queue_size 5000
+          aws configure set default.s3.multipart_threshold 64MB
+          aws configure set default.s3.multipart_chunksize 16MB
+
+      # --size-only: the runner checks out a fresh copy on every run, so
+      # every file's local timestamp looks "new". Comparing by size only is
+      # the standard fix: a file uploads only when its size changed.
+      # (Same-size content change? Use the manual "full_resync" run.)
+      - name: Decide sync mode (incremental vs full re-upload)
+        run: |
+          if [ "${{ inputs.full_resync }}" = "true" ]; then
+            echo "SIZE_ONLY=" >> "$GITHUB_ENV"
+            echo "Full re-upload requested."
+          else
+            echo "SIZE_ONLY=--size-only" >> "$GITHUB_ENV"
+            echo "Incremental sync (size comparison)."
+          fi
+
+      # PASS 1 — images & icons: filenames never change content, so browsers
+      # may cache them for a year.
+      - name: "Sync 1/4: images and icons (cache 1 year)"
+        run: |
+          aws s3 sync . "s3://$R2_BUCKET" \
+            --no-progress \
+            $SIZE_ONLY \
+            --exclude "*" \
+            --include "*.jpg" --include "*.jpeg" --include "*.png" \
+            --include "*.svg" --include "*.ico" --include "*.webp" \
+            --include "*.gif" --include "*.avif" \
+            --cache-control "public, max-age=31536000, immutable"
+
+      # PASS 2 — CSS & JS: same filenames, changes are rare; 1 hour is a
+      # safe middle ground (a fix goes live within the hour).
+      - name: "Sync 2/4: CSS and JS (cache 1 hour)"
+        run: |
+          aws s3 sync . "s3://$R2_BUCKET" \
+            --no-progress \
+            $SIZE_ONLY \
+            --exclude "*" \
+            --include "*.css" --include "*.js" \
+            --cache-control "public, max-age=3600"
+
+      # PASS 3 — pages & text files: short cache (5 min) so price fixes,
+      # new pages and sitemap changes go live almost immediately.
+      # Excluded here: CNAME + README.md (never sync), .git + .github
+      # (repo internals), and the file types already handled in pass 1 & 2.
+      - name: "Sync 3/4: pages and text files (cache 5 min)"
+        run: |
+          aws s3 sync . "s3://$R2_BUCKET" \
+            --no-progress \
+            $SIZE_ONLY \
+            --exclude "CNAME" \
+            --exclude "README.md" \
+            --exclude ".git/*" \
+            --exclude ".github/*" \
+            --exclude "*.jpg" --exclude "*.jpeg" --exclude "*.png" \
+            --exclude "*.svg" --exclude "*.ico" --exclude "*.webp" \
+            --exclude "*.gif" --exclude "*.avif" \
+            --exclude "*.css" --exclude "*.js" \
+            --cache-control "public, max-age=300"
+
+      # PASS 4 — prune: delete objects in the bucket that no longer exist in
+      # the repo, so R2 stays an exact mirror. Nothing uploads here (passes
+      # 1-3 already synced everything); this pass only deletes.
+      # SAFETY: --delete only touches THIS bucket, which is dedicated to
+      # this one website, and only objects that pass the filters below
+      # (excluded files such as CNAME are never deleted).
+      - name: "Sync 4/4: delete files removed from the repo"
+        run: |
+          aws s3 sync . "s3://$R2_BUCKET" \
+            --no-progress \
+            $SIZE_ONLY \
+            --delete \
+            --exclude "CNAME" \
+            --exclude "README.md" \
+            --exclude ".git/*" \
+            --exclude ".github/*" \
+            --cache-control "public, max-age=300"
+
+      # aws-cli guesses Content-Type from the file extension. It gets every
+      # type on this site right except .webmanifest, so set that one by hand
+      # (server-side copy, no re-upload).
+      - name: Fix Content-Type for site.webmanifest
+        run: |
+          aws s3 cp "s3://$R2_BUCKET/site.webmanifest" "s3://$R2_BUCKET/site.webmanifest" \
+            --content-type "application/manifest+json" \
+            --metadata-directive REPLACE \
+            --cache-control "public, max-age=300"
+
+      - name: Show bucket totals
+        run: aws s3 ls "s3://$R2_BUCKET" --recursive --summarize | tail -3
