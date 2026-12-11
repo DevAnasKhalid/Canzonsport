@@ -131,6 +131,7 @@ jobs:
             --exclude "README.md" \
             --exclude ".git/*" \
             --exclude ".github/*" \
+            --exclude "incoming/*" \
             --exclude "*.jpg" --exclude "*.jpeg" --exclude "*.png" \
             --exclude "*.svg" --exclude "*.ico" --exclude "*.webp" \
             --exclude "*.gif" --exclude "*.avif" \
@@ -153,6 +154,7 @@ jobs:
             --exclude "README.md" \
             --exclude ".git/*" \
             --exclude ".github/*" \
+            --exclude "incoming/*" \
             --cache-control "public, max-age=300"
 
       # aws-cli guesses Content-Type from the file extension. It gets every

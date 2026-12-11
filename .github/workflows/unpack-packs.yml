@@ -1,0 +1,116 @@
+# =============================================================================
+# Unpack upload packs (zip files in incoming/) into the site and commit.
+#
+# Why: uploading 1,800 photos + 600 pages one batch at a time through the
+# GitHub web UI takes hundreds of uploads. Instead Torque uploads a few
+# <=24 MB zip packs to incoming/, then runs this workflow: it unzips them,
+# commits photos first, then product pages, then the category listing LAST
+# (so the listing never points at missing photos), deletes the packs, and
+# starts the R2 sync. Free plans only (GitHub Actions + R2 free tier).
+#
+# Run manually: Actions -> "Unpack upload packs" -> Run workflow.
+#   listing   category listing filename inside the packs, committed last,
+#             e.g. heavyweight-hoodie-manufacturer.html
+# =============================================================================
+
+name: Unpack upload packs
+
+on:
+  workflow_dispatch:
+    inputs:
+      listing:
+        description: "Category listing filename in the packs (committed last)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: unpack-packs
+  cancel-in-progress: false
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Unzip packs and commit in batches (max 1000 files)
+        id: commit
+        env:
+          LISTING: ${{ inputs.listing }}
+        run: |
+          set -e
+          ls incoming/*.zip
+          : > /tmp/extracted.txt
+          for z in incoming/*.zip; do
+            unzip -Z1 "$z" >> /tmp/extracted.txt
+          done
+          sort -u /tmp/extracted.txt -o /tmp/extracted.txt
+          # Safety: packs may only contain images/*.webp and root *.html
+          if grep -vE '^(images/[A-Za-z0-9._-]+\.webp|[A-Za-z0-9._-]+\.html)$' /tmp/extracted.txt; then
+            echo "Unexpected paths in packs (above). Aborting, nothing changed."
+            exit 1
+          fi
+          for z in incoming/*.zip; do
+            unzip -o -q "$z"
+          done
+          grep '^images/' /tmp/extracted.txt > /tmp/pack_images.txt || true
+          grep -E '\.html$' /tmp/extracted.txt | grep -vx "$LISTING" > /tmp/pack_pages.txt || true
+          grep -x "$LISTING" /tmp/extracted.txt > /tmp/pack_listing.txt || true
+          ls incoming/*.zip > /tmp/pack_zips.txt
+          echo "images: $(wc -l < /tmp/pack_images.txt), pages: $(wc -l < /tmp/pack_pages.txt), listing: $(wc -l < /tmp/pack_listing.txt)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          BEFORE=$(git rev-parse HEAD)
+          commit_batches() {
+            list="$1"; msg="$2"
+            [ -s "$list" ] || return 0
+            split -l 1000 -d "$list" /tmp/batch-
+            for b in /tmp/batch-*; do
+              git add --pathspec-from-file="$b"
+              git commit -q -m "$msg ($(wc -l < "$b") files)" || true
+              rm "$b"
+            done
+          }
+          commit_batches /tmp/pack_images.txt "Photos: add $LISTING category photos (WebP)"
+          commit_batches /tmp/pack_pages.txt "Photos: add $LISTING category product pages"
+          commit_batches /tmp/pack_listing.txt "Photos: publish $LISTING listing with photos"
+          git rm -q --cached incoming/*.zip 2>/dev/null || true
+          rm -f incoming/*.zip
+          git add -A incoming/ 2>/dev/null || true
+          git commit -q -m "Photos: remove upload packs for $LISTING" || true
+          if [ "$(git rev-parse HEAD)" = "$BEFORE" ]; then
+            echo "Nothing to commit."
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          pushed=false
+          for attempt in 1 2 3 4 5 6; do
+            if git push origin HEAD:main; then pushed=true; break; fi
+            echo "Push rejected (main moved). Rebasing, attempt $attempt of 6..."
+            git fetch origin main
+            if ! git rebase origin/main; then
+              git rebase --abort
+              echo "Rebase conflict: the same files changed on main. Re-run the workflow."
+              break
+            fi
+            sleep 20
+          done
+          echo "pushed=$pushed" >> "$GITHUB_OUTPUT"
+          if [ "$pushed" != "true" ]; then
+            echo "Could not push after retries. Nothing was changed on main."
+            exit 1
+          fi
+
+      - name: Sync site to R2
+        if: steps.commit.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run sync-to-r2.yml --ref main
