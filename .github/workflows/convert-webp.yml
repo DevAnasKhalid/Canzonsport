@@ -89,7 +89,9 @@ jobs:
           import sys
           from multiprocessing import Pool
 
-          from PIL import Image, ImageOps
+          from PIL import Image, ImageFile, ImageOps
+
+          ImageFile.LOAD_TRUNCATED_IMAGES = True  # tolerate slightly truncated jpgs
 
           PATTERN = os.environ.get("PATTERN", "cz-a[0-9]*.jpg").strip()
           DELETE_JPGS = os.environ.get("DELETE_JPGS", "false").strip().lower() == "true"
@@ -261,7 +263,7 @@ jobs:
                       if DELETE_JPGS:
                           fh.write("- JPG files deleted: %d\n" % len(deleted))
 
-              return 1 if errors else 0
+              return 0  # per-file errors reported above; never block the commit
 
 
           if __name__ == "__main__":
