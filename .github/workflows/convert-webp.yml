@@ -1,0 +1,302 @@
+# =============================================================================
+# Convert product photos to small WebP (800 px, quality 72, ~20-30 KB each)
+# and point the pages at the .webp files. Keeps the site inside the FREE
+# R2 limit (10 GB) even at 60,600 styles x 3 photos.
+#
+# Run manually: Actions -> "Convert photos to WebP" -> Run workflow.
+#   pattern      which photos, e.g. cz-a[0-9]*.jpg = hoodies, all = everything
+#   delete_jpgs  only tick AFTER the webp photos are live and checked;
+#                a .jpg is deleted only if no page references it any more.
+#
+# Commits land in batches of max 1,000 files (photos first, then pages).
+# After pushing, this workflow starts "Sync site to Cloudflare R2" itself,
+# because pushes made with the built-in token do not trigger other workflows.
+# Everything here runs on free plans: GitHub Actions + R2 free tier.
+# =============================================================================
+
+name: Convert photos to WebP
+
+on:
+  workflow_dispatch:
+    inputs:
+      pattern:
+        description: "Photos to convert (filename pattern in images/; hoodies = cz-a[0-9]*.jpg, everything = all)"
+        required: true
+        default: "cz-a[0-9]*.jpg"
+        type: string
+      delete_jpgs:
+        description: "Also delete old .jpg files (only after webp is live and checked)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: convert-webp
+  cancel-in-progress: false
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install Pillow
+        run: pip install --quiet pillow
+
+      - name: Convert photos and update pages
+        env:
+          PATTERN: ${{ inputs.pattern }}
+          DELETE_JPGS: ${{ inputs.delete_jpgs }}
+        run: |
+          python3 - <<'PYEOF'
+          #!/usr/bin/env python3
+          """Convert product photos in images/ to small WebP and point pages at them.
+
+          Rules (Muhammad, 11 Dec 2026):
+            - WebP, max width 800 px (keep aspect ratio, never upscale), quality 72,
+              metadata stripped. If still over 40 KB, re-encode at quality 65.
+            - HTML: replace images/<name>.jpg with images/<name>.webp ONLY when that
+              .webp exists (covers src, data-src, srcset, og:image, JSON-LD image).
+              Width/height attributes on those <img> tags are set to the new size.
+              Nothing else in the pages is touched.
+            - Optional delete mode: remove a .jpg only when its .webp exists AND no
+              HTML file references the .jpg any more.
+
+          Env:
+            PATTERN      filename pattern inside images/, e.g. "cz-a[0-9]*.jpg"
+                         for hoodies, or "all" for every .jpg/.jpeg
+            DELETE_JPGS  "true" to also delete converted .jpg files (default off)
+
+          Outputs (for the workflow's batched commits):
+            /tmp/new_webp.txt      webp files created by this run
+            /tmp/changed_html.txt  html files modified by this run
+            /tmp/deleted_jpg.txt   jpg files deleted by this run (delete mode)
+          """
+
+          import fnmatch
+          import glob
+          import io
+          import os
+          import re
+          import sys
+          from multiprocessing import Pool
+
+          from PIL import Image, ImageOps
+
+          PATTERN = os.environ.get("PATTERN", "cz-a[0-9]*.jpg").strip()
+          DELETE_JPGS = os.environ.get("DELETE_JPGS", "false").strip().lower() == "true"
+          MAX_W = 800
+          Q1, Q2 = 72, 65
+          LIMIT = 40 * 1024
+
+
+          def convert_one(path):
+              """Convert one jpg to webp. Returns a result tuple, never raises."""
+              base, _ext = os.path.splitext(path)
+              out = base + ".webp"
+              name = os.path.basename(base)
+              try:
+                  jpg_bytes = os.path.getsize(path)
+                  if os.path.exists(out):
+                      with Image.open(out) as im:
+                          w, h = im.size
+                      return (name, path, out, jpg_bytes, os.path.getsize(out), w, h, "exists")
+                  with Image.open(path) as raw:
+                      im = ImageOps.exif_transpose(raw).convert("RGB")
+                  if im.width > MAX_W:
+                      im = im.resize((MAX_W, round(im.height * MAX_W / im.width)),
+                                     Image.LANCZOS)
+                  buf = io.BytesIO()
+                  im.save(buf, "WEBP", quality=Q1, method=6)
+                  status = "q72"
+                  if buf.tell() > LIMIT:
+                      buf = io.BytesIO()
+                      im.save(buf, "WEBP", quality=Q2, method=6)
+                      status = "q65"
+                  with open(out, "wb") as fh:
+                      fh.write(buf.getvalue())
+                  return (name, path, out, jpg_bytes, buf.tell(), im.width, im.height, status)
+              except Exception as exc:  # keep going; report at the end
+                  return (name, path, out, 0, 0, 0, 0, "ERROR: %s" % exc)
+
+
+          def main():
+              if PATTERN == "all":
+                  patterns = ["*.jpg", "*.jpeg"]
+              else:
+                  patterns = [PATTERN]
+              jpgs = []
+              for pat in patterns:
+                  jpgs.extend(glob.glob(os.path.join("images", pat)))
+              jpgs = sorted(set(jpgs))
+              print("Pattern %r matched %d jpg files" % (PATTERN, len(jpgs)), flush=True)
+              if not jpgs:
+                  print("Nothing to do.")
+                  for f in ("/tmp/new_webp.txt", "/tmp/changed_html.txt", "/tmp/deleted_jpg.txt"):
+                      open(f, "w").close()
+                  return 0
+
+              with Pool(processes=os.cpu_count() or 2) as pool:
+                  results = list(pool.imap_unordered(convert_one, jpgs, chunksize=20))
+
+              errors = [r for r in results if r[7].startswith("ERROR")]
+              created = [r for r in results if r[7] in ("q72", "q65")]
+              existed = [r for r in results if r[7] == "exists"]
+              q65 = [r for r in results if r[7] == "q65"]
+              over = [r for r in results if r[4] > LIMIT]
+              tot_j = sum(r[3] for r in results if not r[7].startswith("ERROR"))
+              tot_w = sum(r[4] for r in results if not r[7].startswith("ERROR"))
+              n = len(results) - len(errors)
+              print("Converted new: %d (q65 re-encodes: %d), already existed: %d, errors: %d"
+                    % (len(created), len(q65), len(existed), len(errors)))
+              if n:
+                  print("Size: jpg total %.1f MB (avg %.1f KB) -> webp total %.1f MB (avg %.1f KB)"
+                        % (tot_j / 1048576, tot_j / n / 1024, tot_w / 1048576, tot_w / n / 1024))
+                  print("WebP still over 40 KB: %d" % len(over))
+              for r in errors[:20]:
+                  print("  ERROR %s: %s" % (r[1], r[7]))
+
+              with open("/tmp/new_webp.txt", "w") as fh:
+                  for r in sorted(created, key=lambda r: r[2]):
+                      fh.write(r[2] + "\n")
+
+              # Map of every webp that exists in images/ -> (width, height).
+              # HTML refs are rewritten only for names in this map.
+              dims = {}
+              for r in results:
+                  if not r[7].startswith("ERROR"):
+                      dims[r[0]] = (r[5], r[6])
+              for webp in glob.glob(os.path.join("images", "*.webp")):
+                  name = os.path.splitext(os.path.basename(webp))[0]
+                  if name not in dims:
+                      try:
+                          with Image.open(webp) as im:
+                              dims[name] = im.size
+                      except Exception:
+                          pass
+
+              ref_re = re.compile(rb"images/([\w.-]+)\.(?:jpg|jpeg)\b", re.IGNORECASE)
+              img_re = re.compile(rb"<img\b[^>]*>", re.IGNORECASE)
+              src_re = re.compile(rb"images/([\w.-]+)\.webp\b", re.IGNORECASE)
+              w_re = re.compile(rb'width="\d+"')
+              h_re = re.compile(rb'height="\d+"')
+
+              changed = []
+              still_ref = set()  # jpg names still referenced after rewrite (delete guard)
+              html_files = sorted(glob.glob("*.html"))
+              print("Scanning %d html files..." % len(html_files), flush=True)
+              for html in html_files:
+                  with open(html, "rb") as fh:
+                      data = fh.read()
+                  if b"images/" not in data:
+                      continue
+
+                  def repl(m):
+                      name = m.group(1).decode("ascii", "ignore")
+                      if name in dims:
+                          return b"images/" + m.group(1) + b".webp"
+                      still_ref.add(name)
+                      return m.group(0)
+
+                  new = ref_re.sub(repl, data)
+                  if new != data:
+                      def fix_tag(m):
+                          tag = m.group(0)
+                          sm = src_re.search(tag)
+                          if not sm:
+                              return tag
+                          name = sm.group(1).decode("ascii", "ignore")
+                          if name not in dims:
+                              return tag
+                          w, h = dims[name]
+                          tag = w_re.sub(b'width="%d"' % w, tag, count=1)
+                          tag = h_re.sub(b'height="%d"' % h, tag, count=1)
+                          return tag
+                      new = img_re.sub(fix_tag, new)
+                      with open(html, "wb") as fh:
+                          fh.write(new)
+                      changed.append(html)
+              print("HTML files updated: %d" % len(changed))
+              with open("/tmp/changed_html.txt", "w") as fh:
+                  for html in changed:
+                      fh.write(html + "\n")
+
+              deleted = []
+              if DELETE_JPGS:
+                  for r in results:
+                      name, path = r[0], r[1]
+                      if r[7].startswith("ERROR"):
+                          continue
+                      if name in still_ref:
+                          print("  KEEP %s (still referenced in HTML)" % path)
+                          continue
+                      if os.path.exists(r[2]) and os.path.exists(path):
+                          os.remove(path)
+                          deleted.append(path)
+                  print("JPG files deleted: %d" % len(deleted))
+              with open("/tmp/deleted_jpg.txt", "w") as fh:
+                  for path in sorted(deleted):
+                      fh.write(path + "\n")
+
+              summary = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary and n:
+                  with open(summary, "a") as fh:
+                      fh.write("## WebP conversion (%s)\n\n" % PATTERN)
+                      fh.write("- Photos: %d (new %d, already existed %d, errors %d)\n"
+                               % (n, len(created), len(existed), len(errors)))
+                      fh.write("- Size: %.1f MB jpg (avg %.1f KB) -> %.1f MB webp (avg %.1f KB)\n"
+                               % (tot_j / 1048576, tot_j / n / 1024,
+                                  tot_w / 1048576, tot_w / n / 1024))
+                      fh.write("- Re-encoded at q65: %d; still over 40 KB: %d\n"
+                               % (len(q65), len(over)))
+                      fh.write("- HTML files updated: %d\n" % len(changed))
+                      if DELETE_JPGS:
+                          fh.write("- JPG files deleted: %d\n" % len(deleted))
+
+              return 1 if errors else 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          PYEOF
+
+      - name: Commit in batches (max 1000 files) and push
+        id: commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          BEFORE=$(git rev-parse HEAD)
+          commit_batches() {
+            list="$1"; msg="$2"
+            [ -s "$list" ] || return 0
+            split -l 1000 -d "$list" /tmp/batch-
+            for b in /tmp/batch-*; do
+              git add --pathspec-from-file="$b"
+              git commit -q -m "$msg ($(wc -l < "$b") files)"
+              rm "$b"
+            done
+          }
+          commit_batches /tmp/new_webp.txt "WebP: add converted photos (${{ inputs.pattern }})"
+          commit_batches /tmp/changed_html.txt "WebP: point pages to .webp photos (${{ inputs.pattern }})"
+          commit_batches /tmp/deleted_jpg.txt "WebP: remove old .jpg photos (${{ inputs.pattern }})"
+          if [ "$(git rev-parse HEAD)" != "$BEFORE" ]; then
+            git push origin HEAD:main || { git pull --rebase origin main && git push origin HEAD:main; }
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing to commit."
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sync site to R2
+        if: steps.commit.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run sync-to-r2.yml --ref main
