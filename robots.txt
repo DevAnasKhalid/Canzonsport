@@ -4,6 +4,8 @@
 
 User-agent: *
 Allow: /
+Disallow: /*?
+Disallow: /wp-content/
 
 # AI crawlers (explicitly allowed)
 User-agent: GPTBot
@@ -19,5 +21,7 @@ User-agent: Bingbot
 User-agent: Applebot-Extended
 User-agent: meta-externalagent
 Allow: /
+Disallow: /*?
+Disallow: /wp-content/
 
 Sitemap: https://canzonsport.com/sitemap.xml
