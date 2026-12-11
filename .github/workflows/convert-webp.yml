@@ -56,7 +56,7 @@ jobs:
           PATTERN: ${{ inputs.pattern }}
           DELETE_JPGS: ${{ inputs.delete_jpgs }}
         run: |
-          python3 - <<'PYEOF'
+          cat > /tmp/convert_webp.py <<'PYEOF'
           #!/usr/bin/env python3
           """Convert product photos in images/ to small WebP and point pages at them.
 
@@ -267,6 +267,7 @@ jobs:
           if __name__ == "__main__":
               sys.exit(main())
           PYEOF
+          python3 /tmp/convert_webp.py
 
       - name: Commit in batches (max 1000 files) and push
         id: commit
