@@ -288,12 +288,29 @@ jobs:
           commit_batches /tmp/new_webp.txt "WebP: add converted photos (${{ inputs.pattern }})"
           commit_batches /tmp/changed_html.txt "WebP: point pages to .webp photos (${{ inputs.pattern }})"
           commit_batches /tmp/deleted_jpg.txt "WebP: remove old .jpg photos (${{ inputs.pattern }})"
-          if [ "$(git rev-parse HEAD)" != "$BEFORE" ]; then
-            git push origin HEAD:main || { git pull --rebase origin main && git push origin HEAD:main; }
-            echo "pushed=true" >> "$GITHUB_OUTPUT"
-          else
+          if [ "$(git rev-parse HEAD)" = "$BEFORE" ]; then
             echo "Nothing to commit."
             echo "pushed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # main may move during the long conversion (other work landing).
+          # Retry: fetch, rebase our commits on top, push again.
+          pushed=false
+          for attempt in 1 2 3 4 5 6; do
+            if git push origin HEAD:main; then pushed=true; break; fi
+            echo "Push rejected (main moved). Rebasing, attempt $attempt of 6..."
+            git fetch origin main
+            if ! git rebase origin/main; then
+              git rebase --abort
+              echo "Rebase conflict: the same files changed on main. Re-run the workflow."
+              break
+            fi
+            sleep 20
+          done
+          echo "pushed=$pushed" >> "$GITHUB_OUTPUT"
+          if [ "$pushed" != "true" ]; then
+            echo "Could not push after retries. Nothing was changed on main."
+            exit 1
           fi
 
       - name: Sync site to R2
