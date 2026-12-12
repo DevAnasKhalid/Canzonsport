@@ -1,0 +1,70 @@
+# Regenerate sitemap from repo HTML files. Manual only.
+name: Regenerate sitemap
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  sitemap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build sitemap index + chunks
+        run: |
+          cat > /tmp/sitemap.py <<'PYEOF'
+          import glob, datetime, os
+          today = datetime.date.today().isoformat()
+          files = sorted(glob.glob("*.html"))
+          skip = {"404.html"}
+          urls = ["https://canzonsport.com/"]
+          for f in files:
+              if f in skip or f == "index.html":
+                  continue
+              urls.append("https://canzonsport.com/" + f)
+          print("urls", len(urls), "date", today)
+          chunk = 20000
+          chunks = [urls[i:i+chunk] for i in range(0, len(urls), chunk)]
+          for i, part in enumerate(chunks, 1):
+              with open(f"sitemap-{i}.xml", "w", encoding="utf-8") as fh:
+                  fh.write('<?xml version="1.0" encoding="UTF-8"?>\n')
+                  fh.write('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n')
+                  for u in part:
+                      fh.write(f"<url><loc>{u}</loc><lastmod>{today}</lastmod></url>\n")
+                  fh.write("</urlset>\n")
+              print(f"sitemap-{i}.xml", len(part))
+          # remove stale higher chunks
+          for old in glob.glob("sitemap-*.xml"):
+              try:
+                  n = int(old.split("-")[1].split(".")[0])
+              except Exception:
+                  continue
+              if n > len(chunks):
+                  os.remove(old); print("removed", old)
+          with open("sitemap.xml", "w", encoding="utf-8") as fh:
+              fh.write('<?xml version="1.0" encoding="UTF-8"?>\n')
+              fh.write('<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n')
+              for i in range(1, len(chunks)+1):
+                  fh.write(f"<sitemap><loc>https://canzonsport.com/sitemap-{i}.xml</loc><lastmod>{today}</lastmod></sitemap>\n")
+              fh.write("</sitemapindex>\n")
+          PYEOF
+          python3 /tmp/sitemap.py
+      - name: Commit and push
+        run: |
+          git config user.name "DevAnasKhalid"
+          git config user.email "canzonsport@gmail.com"
+          git add sitemap.xml sitemap-*.xml
+          git diff --cached --quiet && echo "no change" && exit 0
+          git commit -m "Regenerate sitemap with December pages"
+          for i in 1 2 3 4 5 6; do
+            git push && break
+            git fetch origin main && git rebase origin/main || { git rebase --abort; sleep 10; }
+          done
+      - name: Dispatch sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run sync-to-r2.yml --repo "$GITHUB_REPOSITORY" || true
