@@ -1,0 +1,130 @@
+# Animate homepage search placeholder with category keywords. Manual only.
+name: Animate homepage search placeholder
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  animate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Insert rotating placeholder script into index.html
+        run: |
+          cat > /tmp/anim.py <<'PYEOF'
+          import sys
+          s = open("index.html", encoding="utf-8", errors="ignore").read()
+          if "cz-animated-placeholder" in s:
+              print("already present"); sys.exit(0)
+          script = '''
+          <script id="cz-animated-placeholder">
+          (function(){
+            var phrases=[
+              "Custom clothing manufacturer in Pakistan",
+              "Private label clothing manufacturer",
+              "Low MOQ clothing manufacturer",
+              "Custom hoodies manufacturer",
+              "Heavyweight hoodies 400-500 GSM",
+              "Oversized hoodies manufacturer",
+              "Boxy t-shirts manufacturer",
+              "Oversized t-shirts wholesale",
+              "Heavyweight t-shirts 240 GSM",
+              "Custom sweatpants & joggers",
+              "Matching hoodie and jogger sets",
+              "Custom sweatshirts manufacturer",
+              "Quarter-zip sweatshirts",
+              "Zip-up hoodies manufacturer",
+              "Blank hoodies wholesale",
+              "Puff print hoodies",
+              "3D puff print manufacturer",
+              "Acid wash hoodies & t-shirts",
+              "Vintage wash clothing",
+              "Custom shorts manufacturer",
+              "Mesh shorts & sweat shorts",
+              "Cargo pants manufacturer",
+              "Custom jeans & denim",
+              "Baggy jeans manufacturer",
+              "Custom shirts & overshirts",
+              "Flannel shirts manufacturer",
+              "Varsity jackets manufacturer",
+              "Bomber jackets custom",
+              "Puffer jackets manufacturer",
+              "Leather jackets Pakistan",
+              "Gym wear manufacturer",
+              "Custom leggings & sports bras",
+              "Activewear manufacturer private label",
+              "Team uniforms custom",
+              "Football kits manufacturer",
+              "Boxing gloves manufacturer",
+              "MMA shorts & rash guards",
+              "BJJ gi manufacturer",
+              "Medical scrubs manufacturer",
+              "Scrub caps wholesale",
+              "Horse riding breeches",
+              "Swimwear manufacturer",
+              "Cycling jerseys custom",
+              "Workwear & safety clothing",
+              "Custom patches embroidered",
+              "Caps & hats manufacturer",
+              "Embroidery & screen printing",
+              "DTG, DTF & sublimation printing",
+              "Clothing samples 7-12 days",
+              "Start from 25 pieces per design",
+              "Search by product code, e.g. CZ-C029"
+            ];
+            function findInput(){
+              var inputs=document.querySelectorAll("input");
+              for(var i=0;i<inputs.length;i++){
+                var p=(inputs[i].getAttribute("placeholder")||"");
+                if(p.indexOf("CZ-C029")>-1||p.toLowerCase().indexOf("product code")>-1) return inputs[i];
+              }
+              return null;
+            }
+            var input=findInput();
+            if(!input) return;
+            var pi=0, ci=0, deleting=false, timer=null;
+            function tick(){
+              if(document.activeElement===input||input.value){ timer=setTimeout(tick,1200); return; }
+              var text=phrases[pi];
+              if(!deleting){
+                ci++;
+                input.setAttribute("placeholder", text.slice(0,ci));
+                if(ci>=text.length){ deleting=true; timer=setTimeout(tick,1600); return; }
+                timer=setTimeout(tick,55);
+              }else{
+                ci--;
+                input.setAttribute("placeholder", text.slice(0,ci));
+                if(ci<=0){ deleting=false; pi=(pi+1)%phrases.length; timer=setTimeout(tick,350); return; }
+                timer=setTimeout(tick,25);
+              }
+            }
+            tick();
+          })();
+          </script>
+          '''
+          assert "</body>" in s
+          s = s.replace("</body>", script + "</body>", 1)
+          open("index.html", "w", encoding="utf-8").write(s)
+          print("inserted animated placeholder, bytes", len(s))
+          PYEOF
+          python3 /tmp/anim.py
+      - name: Commit and push
+        run: |
+          git config user.name "DevAnasKhalid"
+          git config user.email "canzonsport@gmail.com"
+          git add index.html
+          git diff --cached --quiet && echo "no change" && exit 0
+          git commit -m "Homepage search: animated category placeholder"
+          for i in 1 2 3 4 5 6; do
+            git push && break
+            git fetch origin main && git rebase origin/main || { git rebase --abort; sleep 10; }
+          done
+      - name: Dispatch sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run sync-to-r2.yml --repo "$GITHUB_REPOSITORY" || true
