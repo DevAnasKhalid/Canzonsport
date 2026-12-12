@@ -96,7 +96,7 @@ jobs:
 
       # PASS 1 — images & icons: filenames never change content, so browsers
       # may cache them for a year.
-      - name: "Sync 1/4: images and icons (cache 1 year)"
+      - name: "Sync 1/4: icons only, photos live in img bucket (cache 1 year)"
         run: |
           aws s3 sync . "s3://$R2_BUCKET" \
             --no-progress \
@@ -105,6 +105,7 @@ jobs:
             --include "*.jpg" --include "*.jpeg" --include "*.png" \
             --include "*.svg" --include "*.ico" --include "*.webp" \
             --include "*.gif" --include "*.avif" \
+            --exclude "images/*" \
             --cache-control "public, max-age=31536000, immutable"
 
       # PASS 2 — CSS & JS: same filenames, changes are rare; 1 hour is a
@@ -132,6 +133,7 @@ jobs:
             --exclude ".git/*" \
             --exclude ".github/*" \
             --exclude "incoming/*" \
+            --exclude "images/*" \
             --exclude "*.jpg" --exclude "*.jpeg" --exclude "*.png" \
             --exclude "*.svg" --exclude "*.ico" --exclude "*.webp" \
             --exclude "*.gif" --exclude "*.avif" \
@@ -155,6 +157,7 @@ jobs:
             --exclude ".git/*" \
             --exclude ".github/*" \
             --exclude "incoming/*" \
+            --exclude "images/*" \
             --cache-control "public, max-age=300"
 
       # aws-cli guesses Content-Type from the file extension. It gets every
@@ -169,6 +172,14 @@ jobs:
 
       - name: Show bucket totals
         run: aws s3 ls "s3://$R2_BUCKET" --recursive --summarize | tail -3
+
+      # Photos serve from img.canzonsport.com (canzonsport-img bucket).
+      # Muhammad approved deleting photo copies from site bucket 13 Dec 2026
+      # to avoid double storage in free 10 GB. Idempotent.
+      - name: "Remove photo copies from site bucket"
+        run: |
+          aws s3 rm "s3://$R2_BUCKET/images" --recursive --only-show-errors || true
+          echo "site bucket images removed (photos in canzonsport-img)"
 
       # IMG BUCKET (Step 2, phase A): mirror images/ to canzonsport-img so
       # photos can be served from img.canzonsport.com (custom domain, no
