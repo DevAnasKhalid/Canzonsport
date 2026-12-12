@@ -36,7 +36,12 @@ jobs:
           cat > /tmp/rewrite.py <<'PYEOF'
           import os, re, glob, sys
           pat = os.environ["PATTERN"]
-          files = sorted(glob.glob("*.html")) if pat == "all" else sorted(glob.glob(pat))
+          if pat == "all":
+              files = sorted(glob.glob("*.html"))
+          elif "," in pat:
+              files = [p.strip() for p in pat.split(",") if p.strip()]
+          else:
+              files = sorted(glob.glob(pat))
           # relative or root-relative images/*.webp not already on img domain
           rx = re.compile(r'(?<![\w./-])/?images/([A-Za-z0-9._-]+\.webp)')
           changed = []
