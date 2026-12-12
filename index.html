@@ -245,5 +245,90 @@ document.addEventListener("click",function(e){if(!form.contains(e.target))show("
 })();
 </script>
 <!-- /CZ-SEARCH-JS -->
+
+<script id="cz-animated-placeholder">
+(function(){
+  var phrases=[
+    "Custom clothing manufacturer in Pakistan",
+    "Private label clothing manufacturer",
+    "Low MOQ clothing manufacturer",
+    "Custom hoodies manufacturer",
+    "Heavyweight hoodies 400-500 GSM",
+    "Oversized hoodies manufacturer",
+    "Boxy t-shirts manufacturer",
+    "Oversized t-shirts wholesale",
+    "Heavyweight t-shirts 240 GSM",
+    "Custom sweatpants & joggers",
+    "Matching hoodie and jogger sets",
+    "Custom sweatshirts manufacturer",
+    "Quarter-zip sweatshirts",
+    "Zip-up hoodies manufacturer",
+    "Blank hoodies wholesale",
+    "Puff print hoodies",
+    "3D puff print manufacturer",
+    "Acid wash hoodies & t-shirts",
+    "Vintage wash clothing",
+    "Custom shorts manufacturer",
+    "Mesh shorts & sweat shorts",
+    "Cargo pants manufacturer",
+    "Custom jeans & denim",
+    "Baggy jeans manufacturer",
+    "Custom shirts & overshirts",
+    "Flannel shirts manufacturer",
+    "Varsity jackets manufacturer",
+    "Bomber jackets custom",
+    "Puffer jackets manufacturer",
+    "Leather jackets Pakistan",
+    "Gym wear manufacturer",
+    "Custom leggings & sports bras",
+    "Activewear manufacturer private label",
+    "Team uniforms custom",
+    "Football kits manufacturer",
+    "Boxing gloves manufacturer",
+    "MMA shorts & rash guards",
+    "BJJ gi manufacturer",
+    "Medical scrubs manufacturer",
+    "Scrub caps wholesale",
+    "Horse riding breeches",
+    "Swimwear manufacturer",
+    "Cycling jerseys custom",
+    "Workwear & safety clothing",
+    "Custom patches embroidered",
+    "Caps & hats manufacturer",
+    "Embroidery & screen printing",
+    "DTG, DTF & sublimation printing",
+    "Clothing samples 7-12 days",
+    "Start from 25 pieces per design",
+    "Search by product code, e.g. CZ-C029"
+  ];
+  function findInput(){
+    var inputs=document.querySelectorAll("input");
+    for(var i=0;i<inputs.length;i++){
+      var p=(inputs[i].getAttribute("placeholder")||"");
+      if(p.indexOf("CZ-C029")>-1||p.toLowerCase().indexOf("product code")>-1) return inputs[i];
+    }
+    return null;
+  }
+  var input=findInput();
+  if(!input) return;
+  var pi=0, ci=0, deleting=false, timer=null;
+  function tick(){
+    if(document.activeElement===input||input.value){ timer=setTimeout(tick,1200); return; }
+    var text=phrases[pi];
+    if(!deleting){
+      ci++;
+      input.setAttribute("placeholder", text.slice(0,ci));
+      if(ci>=text.length){ deleting=true; timer=setTimeout(tick,1600); return; }
+      timer=setTimeout(tick,55);
+    }else{
+      ci--;
+      input.setAttribute("placeholder", text.slice(0,ci));
+      if(ci<=0){ deleting=false; pi=(pi+1)%phrases.length; timer=setTimeout(tick,350); return; }
+      timer=setTimeout(tick,25);
+    }
+  }
+  tick();
+})();
+</script>
 </body>
 </html>
