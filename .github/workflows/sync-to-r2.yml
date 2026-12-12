@@ -169,3 +169,23 @@ jobs:
 
       - name: Show bucket totals
         run: aws s3 ls "s3://$R2_BUCKET" --recursive --summarize | tail -3
+
+      # IMG BUCKET (Step 2, phase A): mirror images/ to canzonsport-img so
+      # photos can be served from img.canzonsport.com (custom domain, no
+      # Worker). Site bucket keeps its copies until Muhammad approves
+      # deleting them after img URLs are verified live.
+      - name: "Sync images to canzonsport-img bucket (cache 1 year)"
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_IMG_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_IMG_SECRET_ACCESS_KEY }}
+        run: |
+          aws s3 sync images "s3://canzonsport-img/images" \
+            --no-progress \
+            $SIZE_ONLY \
+            --delete \
+            --cache-control "public, max-age=31536000, immutable"
+          printf 'User-agent: *\nAllow: /\n' > /tmp/img-robots.txt
+          aws s3 cp /tmp/img-robots.txt "s3://canzonsport-img/robots.txt" \
+            --content-type "text/plain" \
+            --cache-control "public, max-age=86400"
+          aws s3 ls "s3://canzonsport-img" --recursive --summarize | tail -3

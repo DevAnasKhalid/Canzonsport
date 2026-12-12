@@ -1,0 +1,72 @@
+# Rewrite photo URLs: images/<name>.webp -> https://img.canzonsport.com/images/<name>.webp
+# Manual only. pattern = filename glob of HTML files, e.g. custom-hoodies.html
+# or all. Commits in batches <=1000 files, then dispatches sync-to-r2.
+# Only image URLs change; no text/titles/prices/JSON-LD other than image URLs.
+name: Rewrite photo URLs to img.canzonsport.com
+
+on:
+  workflow_dispatch:
+    inputs:
+      pattern:
+        description: "HTML files to rewrite (glob, e.g. custom-hoodies.html, or all)"
+        required: true
+        default: "custom-hoodies.html"
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: rewrite-img-urls
+  cancel-in-progress: false
+
+jobs:
+  rewrite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Rewrite image URLs
+        env:
+          PATTERN: ${{ inputs.pattern }}
+        run: |
+          cat > /tmp/rewrite.py <<'PYEOF'
+          import os, re, glob, sys
+          pat = os.environ["PATTERN"]
+          files = sorted(glob.glob("*.html")) if pat == "all" else sorted(glob.glob(pat))
+          # relative or root-relative images/*.webp not already on img domain
+          rx = re.compile(r'(?<![\w./-])/?images/([A-Za-z0-9._-]+\.webp)')
+          changed = []
+          total = 0
+          for f in files:
+              s = open(f, encoding="utf-8", errors="ignore").read()
+              s2, n = rx.subn(r'https://img.canzonsport.com/images/\1', s)
+              if n:
+                  open(f, "w", encoding="utf-8").write(s2)
+                  changed.append(f)
+                  total += n
+          print(f"files scanned={len(files)} changed={len(changed)} urls={total}")
+          open("/tmp/changed.txt", "w").write("\n".join(changed))
+          PYEOF
+          python3 /tmp/rewrite.py
+      - name: Commit in batches and push
+        run: |
+          git config user.name "DevAnasKhalid"
+          git config user.email "canzonsport@gmail.com"
+          if [ ! -s /tmp/changed.txt ]; then echo "Nothing to change."; exit 0; fi
+          split -l 1000 /tmp/changed.txt /tmp/batch_
+          for b in /tmp/batch_*; do
+            git add --pathspec-from-file="$b"
+            git commit -m "Photo URLs -> img.canzonsport.com (batch)"
+          done
+          for i in 1 2 3 4 5 6; do
+            git push && break
+            git fetch origin main && git rebase origin/main || { git rebase --abort; sleep 10; }
+          done
+      - name: Dispatch sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run sync-to-r2.yml --repo "$GITHUB_REPOSITORY" || true
