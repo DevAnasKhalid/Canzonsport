@@ -23,10 +23,19 @@ jobs:
               subs=re.findall(r'<a href="([^"]+\.html)">(.*?)</a>',m.group(3))
               name=re.sub('<[^>]+>','',m.group(2)).strip()
               cats.append((m.group(1),name,subs))
+          for cat,name in [('streetwear-manufacturer.html','Streetwear'),('medical-wear-manufacturer.html','Medical Wear')]:
+              if cat not in [c for c,n,s in cats]:
+                  h=read(cat).split('<main',1)[-1]
+                  subs=[]
+                  for href,label in re.findall(r'href="(custom-[^"]+\.html)"[^>]*>(.*?)</a>',h,re.S):
+                      if href not in [x for x,y in subs]:
+                          subs.append((href,re.sub('<[^>]+>','',label).strip()[:40] or name))
+                  cats.append((cat,name,subs[:16]))
+                  print('fallback',cat,len(subs))
           print('categories',len(cats))
           for c,n,s in cats:
               print('CAT',c,n,len(s))
-          assert len(cats)>=15, cats
+          assert len(cats)>=16, cats
           def imgs(html):
               main=html.split('<main',1)[-1] if '<main' in html else html
               urls=[]
