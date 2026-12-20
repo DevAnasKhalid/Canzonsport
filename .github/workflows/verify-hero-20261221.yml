@@ -1,0 +1,55 @@
+name: verify-hero-20261221
+on:
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            gym-wear-manufacturer.html
+            streetwear-manufacturer.html
+            medical-wear-manufacturer.html
+      - name: Verify live heroes on canzonsport.com
+        run: |
+          python3 - <<'PY'
+          import re,json,urllib.request
+          def read(p):
+              return open(p,encoding='utf-8',errors='ignore').read()
+          cats=[]
+          for m in re.finditer(r'class="fly-cat"><a class="fly-(?:name|all)" href="([^"]+\.html)">(.*?)</a>(?:<div class="fly-panel"><a[^>]*>.*?</a>)?<div class="fly-grid">(.*?)</div>',read('gym-wear-manufacturer.html'),re.S):
+              subs=[s for s in re.findall(r'<a href="([^"]+\.html)">',m.group(3))]
+              cats.append((m.group(1),re.sub('<[^>]+>','',m.group(2)).strip(),subs))
+          for cat,name in [('streetwear-manufacturer.html','Streetwear'),('medical-wear-manufacturer.html','Medical Wear')]:
+              if cat not in [c for c,n,s in cats]:
+                  h=read(cat).split('<main',1)[-1]
+                  subs=[]
+                  for href in re.findall(r'href="(custom-[^"]+\.html)"',h):
+                      if href not in subs and href!='custom-team-uniforms.html':
+                          subs.append(href)
+                  cats.append((cat,name,subs[:16]))
+          def live(f):
+              req=urllib.request.Request('https://canzonsport.com/'+f,headers={'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36'})
+              try:
+                  with urllib.request.urlopen(req,timeout=30) as r:
+                      body=r.read().decode('utf-8','ignore')
+                      return r.status,('cz-hero3d-js' in body and 'cz-hero-bg' in body),body.count('.webp')
+              except Exception as e:
+                  return str(e),False,0
+          cache={}
+          total=ok=0
+          for cat,name,subs in cats:
+              pages=[cat]+[s for s in subs if s!=cat]
+              good=0
+              for f in pages:
+                  if f not in cache:
+                      cache[f]=live(f)
+                  st,has,webp=cache[f]
+                  print(name,f,st,'hero',has,'webp',webp)
+                  good+=1 if has else 0
+              print('LIVECOUNT',name,good,'/',len(pages),'subs',len(subs))
+              total+=len(pages)
+              ok+=good
+          print('LIVE_TOTAL',ok,'/',total,'unique',len(cache),'unique_ok',sum(1 for v in cache.values() if v[1]))
+          PY
