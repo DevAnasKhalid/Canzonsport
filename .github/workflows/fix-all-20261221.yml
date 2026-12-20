@@ -238,7 +238,7 @@ jobs:
               nh,r,p,ph=transform(f,h); print('DRY',f,r,p,'size',len(h),len(nh))
             h=read('streetwear-manufacturer.html'); i=h.lower().find('hero'); print('STREETWEAR_HERO_SNIPPET',re.sub(r'\s+',' ',h[max(0,i-200):i+2500]))
             sys.exit(0)
-          cand=FILES if FILES else [f for f in ALL if needs(f,read(f))]
+          cand=FILES if FILES else [f for f in ALL if f!='streetwear-manufacturer.html' and needs(f,read(f))]
           print(f'READY candidates={len(cand)} mode={MODE} start={START} count={COUNT}')
           batches=[cand[START:START+COUNT]] if MODE=='apply' else [cand[i:i+1000] for i in range(START,len(cand),1000)]
           total_changed=total_uploaded=0
