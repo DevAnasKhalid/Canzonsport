@@ -1,0 +1,54 @@
+# Complete Google product data on style pages (price range + photos + share image).
+# Manual only. pattern = filename glob of HTML files, e.g. custom-hoodie-cz-*.html, or *.html for all.
+# Safe to run again: pages that already have the data are left alone.
+name: Add product price and photos to style pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      pattern:
+        description: "HTML files (glob), e.g. custom-hoodie-cz-*.html or *.html"
+        required: true
+        default: "*.html"
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: product-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            /*.html
+            /.github/
+          sparse-checkout-cone-mode: false
+      - name: Update product data
+        run: python3 .github/scripts/product_data.py "${{ inputs.pattern }}"
+      - name: Commit in batches and push
+        run: |
+          git config user.name "DevAnasKhalid"
+          git config user.email "canzonsport@gmail.com"
+          if [ ! -s /tmp/changed.txt ]; then echo "Nothing to change."; exit 0; fi
+          split -l 5000 /tmp/changed.txt /tmp/batch_
+          for b in /tmp/batch_*; do
+            git add --pathspec-from-file="$b"
+            git commit -q -m "SEO: add price range and photos to product data ($(wc -l < "$b") style pages)"
+          done
+          for i in 1 2 3 4 5 6; do
+            git push && break
+            git fetch --depth=20 origin main && git rebase origin/main || { git rebase --abort; sleep 15; }
+          done
+      - name: Start sync to Cloudflare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run sync-to-r2.yml --repo "$GITHUB_REPOSITORY" || true
