@@ -19,7 +19,7 @@ jobs:
           script_t=re.search(r'<script id="cz-hero3d-js">.*?</script>',street,re.S).group(0)
           assert 'var items=' in script_t
           cats=[]
-          for m in re.finditer(r'class="fly-cat"><a class="fly-name" href="([^"]+\.html)">(.*?)</a><div class="fly-grid">(.*?)</div>',street,re.S):
+          for m in re.finditer(r'class="fly-cat"><a class="fly-name" href="([^"]+\.html)">(.*?)</a><div class="fly-grid">(.*?)</div>',read('gym-wear-manufacturer.html'),re.S):
               subs=re.findall(r'<a href="([^"]+\.html)">(.*?)</a>',m.group(3))
               name=re.sub('<[^>]+>','',m.group(2)).strip()
               cats.append((m.group(1),name,subs))
