@@ -57,7 +57,11 @@ def category_prices():
 
 def main():
     pattern = sys.argv[1] if len(sys.argv) > 1 else "*.html"
-    files = sorted(f for f in glob.glob(pattern) if STYLE.search(f))
+    if pattern.startswith("@"):  # @/path/list.txt = one file name per line
+        names = [l.strip() for l in open(pattern[1:]) if l.strip()]
+    else:
+        names = glob.glob(pattern)
+    files = sorted(f for f in names if STYLE.search(f) and f.endswith(".html"))
     prices = category_prices()
     print(f"category prices found: {len(prices)}")
     changed, stats = [], {"offers": 0, "image": 0, "og": 0, "no_cat_price": 0}

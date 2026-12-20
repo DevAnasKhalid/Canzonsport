@@ -58,9 +58,14 @@ jobs:
             echo "Unexpected paths in packs (above). Aborting, nothing changed."
             exit 1
           fi
+          # Keep existing SEO titles/descriptions if a pack overwrites a page
+          python3 .github/scripts/keep_seo.py save /tmp/extracted.txt
           for z in incoming/*.zip; do
             unzip -o -q "$z"
           done
+          python3 .github/scripts/keep_seo.py restore /tmp/extracted.txt
+          # New style pages get price range, photos and share image in product data
+          python3 .github/scripts/product_data.py @/tmp/extracted.txt
           grep '^images/' /tmp/extracted.txt > /tmp/pack_images.txt || true
           grep -E '\.html$' /tmp/extracted.txt | grep -vx "$LISTING" > /tmp/pack_pages.txt || true
           grep -x "$LISTING" /tmp/extracted.txt > /tmp/pack_listing.txt || true
