@@ -1,0 +1,104 @@
+name: hero-all-20261221
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  hero:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply Streetwear big-background 3D hero to all categories and subcategories
+        run: |
+          python3 - <<'PY'
+          import re,json,os
+          def read(p):
+              return open(p,encoding='utf-8',errors='ignore').read()
+          street=read('streetwear-manufacturer.html')
+          style=re.search(r'<style id="cz-hero3d">.*?</style>',street,re.S).group(0)
+          script_t=re.search(r'<script id="cz-hero3d-js">.*?</script>',street,re.S).group(0)
+          assert 'var items=' in script_t
+          cats=[]
+          for m in re.finditer(r'class="fly-cat"><a class="fly-name" href="([^"]+\.html)">(.*?)</a><div class="fly-grid">(.*?)</div>',street,re.S):
+              subs=re.findall(r'<a href="([^"]+\.html)">(.*?)</a>',m.group(3))
+              name=re.sub('<[^>]+>','',m.group(2)).strip()
+              cats.append((m.group(1),name,subs))
+          print('categories',len(cats))
+          for c,n,s in cats:
+              print('CAT',c,n,len(s))
+          assert len(cats)>=15, cats
+          def imgs(html):
+              main=html.split('<main',1)[-1] if '<main' in html else html
+              urls=[]
+              for u in re.findall(r'https://img\.canzonsport\.com/images/[A-Za-z0-9._/-]+\.webp',main):
+                  if u not in urls:
+                      urls.append(u)
+              cz=[u for u in urls if '/images/cz-' in u]
+              if len(cz)>=3:
+                  return cz
+              if len(urls)<3:
+                  for u in re.findall(r'(?:src|data-full)="(images/[A-Za-z0-9._/-]+\.webp)"',main):
+                      u='https://img.canzonsport.com/'+u
+                      if u not in urls:
+                          urls.append(u)
+              return urls
+          cache={}
+          def page_imgs(f):
+              if f not in cache:
+                  cache[f]=imgs(read(f)) if os.path.exists(f) else []
+              return cache[f]
+          def apply(f,items,label):
+              if not os.path.exists(f):
+                  print('MISSING',f)
+                  return False
+              h=read(f)
+              if 'cz-hero3d-js' in h:
+                  print('already',f)
+                  return True
+              if not items:
+                  print('NOIMAGES',f)
+                  return False
+              items=items[:14]
+              scr=re.sub(r'var items=\[.*?\];','var items='+json.dumps([[u,label+' item'] for u in items])+';',script_t,count=1,flags=re.S)
+              h2=h.replace('</head>',style+'</head>',1)
+              h2=re.sub(r'class="hero small([^"]*)"',lambda m:'class="hero small'+m.group(1)+('' if 'cz-hero-bg' in m.group(1) else ' cz-hero-bg')+'"',h2,count=1)
+              h2=h2.replace('</body>',scr+'</body>',1)
+              assert 'cz-hero-bg' in h2 and 'cz-hero3d-js' in h2, f
+              open(f,'w',encoding='utf-8').write(h2)
+              print('edited',f,len(items))
+              return True
+          done=set()
+          summary=[]
+          for cat,name,subs in cats:
+              sub_ok=0
+              for sf,sname in subs:
+                  sname=re.sub('<[^>]+>','',sname).strip()
+                  if sf not in done and apply(sf,page_imgs(sf),sname):
+                      done.add(sf)
+                  if sf in done:
+                      sub_ok+=1
+              if cat!='streetwear-manufacturer.html':
+                  cat_items=[]
+                  for sf,sname in subs:
+                      im=page_imgs(sf)
+                      if im and im[0] not in cat_items:
+                          cat_items.append(im[0])
+                  if len(cat_items)<3:
+                      cat_items+=[u for u in page_imgs(cat) if u not in cat_items]
+                  if apply(cat,cat_items,name):
+                      done.add(cat)
+              summary.append([name,cat,len(subs),sub_ok])
+          print('SUMMARY',json.dumps(summary))
+          print('TOTAL_PAGES_WITH_HERO',len(done)+1)
+          PY
+      - name: Commit hero rollout
+        run: |
+          git config user.name "Canzon Sport"
+          git config user.email "info@canzonsport.com"
+          git add -- '*.html'
+          if git diff --cached --quiet; then
+            echo "No changes"
+          else
+            git commit -m "All categories/subcategories: big background 3D hero like Streetwear, detailed WebP items, top only"
+            git push
+          fi
