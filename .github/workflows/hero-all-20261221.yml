@@ -68,7 +68,7 @@ jobs:
                   print('NOIMAGES',f)
                   return False
               items=items[:14]
-              scr=re.sub(r'var items=\[.*?\];','var items='+json.dumps([[u,label+' item'] for u in items])+';',script_t,count=1,flags=re.S)
+              scr=re.sub(r'var items=\[.*?\];',lambda m:'var items='+json.dumps([[u,label+' item'] for u in items])+';',script_t,count=1,flags=re.S)
               h2=h.replace('</head>',style+'</head>',1)
               h2=re.sub(r'class="hero small([^"]*)"',lambda m:'class="hero small'+m.group(1)+('' if 'cz-hero-bg' in m.group(1) else ' cz-hero-bg')+'"',h2,count=1)
               h2=h2.replace('</body>',scr+'</body>',1)
