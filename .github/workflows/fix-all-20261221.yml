@@ -1,0 +1,259 @@
+name: Fix all 20261221
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: audit, apply, all, streetwear
+        required: true
+        default: audit
+      start:
+        description: candidate start index
+        required: false
+        default: '0'
+      count:
+        description: batch size max 1000
+        required: false
+        default: '1000'
+      files:
+        description: comma separated files for apply test
+        required: false
+        default: ''
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: fix-all-20261221
+  cancel-in-progress: false
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      MODE: ${{ inputs.mode }}
+      START: ${{ inputs.start }}
+      COUNT: ${{ inputs.count }}
+      FILES: ${{ inputs.files }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            /*.html
+            /.github/workflows/fix-all-20261221.yml
+          sparse-checkout-cone-mode: false
+      - name: Run fix script
+        run: |
+          cat > /tmp/fix.py <<'PY'
+          import os,re,json,glob,subprocess,sys,time
+          from concurrent.futures import ThreadPoolExecutor
+          MODE=os.environ.get('MODE','audit'); START=int(os.environ.get('START') or 0); COUNT=min(1000,int(os.environ.get('COUNT') or 1000)); FILES=[x.strip() for x in (os.environ.get('FILES') or '').split(',') if x.strip()]
+          BAD=('logo','icon','favicon','flag','payment','visa','mastercard','paypal','placeholder','avatar','sprite','og-image','apple-pay','google-pay')
+          def read(f):
+            try:
+              with open(f,encoding='utf-8',errors='ignore') as fh: return fh.read()
+            except: return ''
+          def photos(html):
+            out=[]
+            for src in re.findall(r'<img[^>]+(?:src|data-src)="([^"]+)"',html,re.I):
+              s=src.strip(); low=s.lower()
+              if not re.search(r'\.(webp|jpg|jpeg|png)(\?|$)',low): continue
+              if any(b in low for b in BAD): continue
+              if 'images/' not in low and 'img.canzonsport' not in low and '/img/' not in low: continue
+              if s.startswith('//'): s='https:'+s
+              elif s.startswith('/'): s='https://canzonsport.com'+s
+              elif not s.startswith('http'): s='https://canzonsport.com/'+s.lstrip('./')
+              if s not in out: out.append(s)
+            return out
+          def price(html):
+            txt=re.sub(r'<script.*?</script>',' ',html,flags=re.S|re.I); txt=re.sub(r'<style.*?</style>',' ',txt,flags=re.S|re.I); txt=re.sub(r'<[^>]+>',' ',txt)
+            for a,b in re.findall(r'\$\s*(\d+(?:\.\d{1,2})?)\s*(?:-|\u2013|\u2014|to)\s*\$?\s*(\d+(?:\.\d{1,2})?)',txt):
+              lo,hi=float(a),float(b)
+              if 0<lo<=hi<=500: return (f'{lo:.2f}',f'{hi:.2f}','visible')
+            m=re.search(r'Price[^$]{0,20}\$\s*(\d+(?:\.\d{1,2})?)',txt,re.I)
+            if m: return (f"{float(m.group(1)):.2f}",f"{float(m.group(1)):.2f}",'visible-single')
+            return None
+          def products(data):
+            out=[]
+            def walk(x):
+              if isinstance(x,dict):
+                t=x.get('@type'); ts=t if isinstance(t,list) else [t]
+                if 'Product' in ts: out.append(x)
+                for v in x.values(): walk(v)
+              elif isinstance(x,list):
+                for v in x: walk(v)
+            walk(data); return out
+          def ld(html):
+            res=[]
+            for m in re.finditer(r'(<script[^>]*type="application/ld\+json"[^>]*>)(.*?)(</script>)',html,re.S|re.I):
+              try: res.append((m,json.loads(m.group(2))))
+              except: res.append((m,None))
+            return res
+          def offer(p):
+            return {'@type':'AggregateOffer','priceCurrency':'USD','lowPrice':p[0],'highPrice':p[1],'offerCount':1,'eligibleQuantity':{'@type':'QuantitativeValue','minValue':'25'},'seller':{'@type':'Organization','name':'Canzon Sport','url':'https://canzonsport.com/'}}
+          ALL=sorted(glob.glob('*.html'))
+          CAT={}
+          for f in ALL:
+            if f.startswith('custom-') or f.endswith('-manufacturer.html'):
+              h=read(f); p=price(h)
+              if p: CAT[f]=p
+          def get_price(f,html):
+            p=price(html)
+            if p: return p
+            for href in re.findall(r'href="(custom-[^"]+\.html)"',html):
+              if href in CAT: return (CAT[href][0],CAT[href][1],'category:'+href)
+            return None
+          def needs(f,html):
+            if 'claude:viewport-fit-sides' in html: return True
+            ph=photos(html)
+            for m,data in ld(html):
+              if data is None: continue
+              for pr in products(data):
+                if 'offers' not in pr and 'review' not in pr and 'aggregateRating' not in pr: return True
+                cur=pr.get('image'); cur=cur if isinstance(cur,list) else ([cur] if cur else [])
+                if ph and len(cur)<min(3,len(ph)): return True
+                off=pr.get('offers')
+                if isinstance(off,dict) and 'availability' in off: return True
+            if ph:
+              og=re.search(r'property="og:image"[^>]*content="([^"]*)"',html)
+              if not og: return True
+              if '-cz-' in f and og.group(1) not in ph: return True
+              if 'og-image' in og.group(1) or 'logo' in og.group(1): return True
+            return False
+          def transform(f,html):
+            orig=html; reasons=[]; ph=photos(html); p=get_price(f,html)
+            html2=re.sub(r'<meta[^>]*claude:viewport-fit-sides[^>]*>\s*','',html)
+            if html2!=html: reasons.append('claude-meta'); html=html2
+            def repl(m):
+              try: data=json.loads(m.group(2))
+              except: return m.group(0)
+              changed=False
+              for pr in products(data):
+                if 'offers' not in pr and 'review' not in pr and 'aggregateRating' not in pr and p:
+                  pr['offers']=offer(p); changed=True; reasons.append('offers:'+p[2])
+                off=pr.get('offers')
+                if isinstance(off,dict):
+                  if 'availability' in off: del off['availability']; changed=True; reasons.append('remove-availability')
+                  if p:
+                    for k,v in offer(p).items():
+                      if k not in off: off[k]=v; changed=True
+                if ph:
+                  cur=pr.get('image'); cur=cur if isinstance(cur,list) else ([cur] if cur else [])
+                  merged=list(cur)
+                  for x in ph[:3]:
+                    if x not in merged and len(merged)<3: merged.append(x)
+                  if merged!=cur: pr['image']=merged; changed=True; reasons.append(f'images:{len(merged)}')
+              if not changed: return m.group(0)
+              return m.group(1)+json.dumps(data,ensure_ascii=False,separators=(',',':'))+m.group(3)
+            html=re.sub(r'(<script[^>]*type="application/ld\+json"[^>]*>)(.*?)(</script>)',repl,html,flags=re.S|re.I)
+            if ph:
+              og=re.search(r'(<meta[^>]*property="og:image"[^>]*content=")([^"]*)(")',html)
+              if not og:
+                tag=f'<meta property="og:image" content="{ph[0]}">'
+                html=html.replace('</title>','</title>'+tag,1); reasons.append('og:add')
+              elif ('-cz-' in f and og.group(2) not in ph) or 'og-image' in og.group(2) or 'logo' in og.group(2):
+                html=html[:og.start(2)]+ph[0]+html[og.end(2):]; reasons.append('og:photo')
+            if html!=orig and len(html)==len(orig): html=html.replace('</html>','<!--cz21--></html>',1)
+            return html,reasons,p,ph
+          def sh(cmd,check=False):
+            print('+',' '.join(cmd),flush=True); return subprocess.run(cmd,check=check)
+          def r2_upload(files):
+            ep=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com"; env=dict(os.environ,AWS_ACCESS_KEY_ID=os.environ['R2_ACCESS_KEY_ID'],AWS_SECRET_ACCESS_KEY=os.environ['R2_SECRET_ACCESS_KEY'],AWS_DEFAULT_REGION='auto')
+            def one(f):
+              r=subprocess.run(['aws','s3','cp',f,f"s3://{os.environ['R2_BUCKET']}/{f}",'--endpoint-url',ep,'--content-type','text/html; charset=utf-8','--cache-control','public, max-age=120, must-revalidate'],env=env,capture_output=True,text=True)
+              return f,r.returncode,r.stderr[-300:]
+            ok=0
+            with ThreadPoolExecutor(max_workers=16) as ex:
+              for f,rc,err in ex.map(one,files):
+                if rc==0: ok+=1
+                else: print('R2 FAIL',f,err,flush=True)
+            print(f'R2 uploaded {ok}/{len(files)}',flush=True); return ok
+          def commit_push(files,msg):
+            sh(['git','config','user.name','github-actions[bot]']); sh(['git','config','user.email','github-actions[bot]@users.noreply.github.com'])
+            sh(['git','add','--']+files,check=True)
+            if subprocess.run(['git','diff','--cached','--quiet']).returncode==0: print('no staged changes'); return False
+            sh(['git','commit','-m',msg],check=True)
+            for i in range(3):
+              if subprocess.run(['git','push']).returncode==0: return True
+              sh(['git','pull','--rebase','origin','main'])
+            raise SystemExit('push failed')
+          def streetwear():
+            f='streetwear-manufacturer.html'; html=read(f); orig=html
+            sec=html.split('Choose a Product',1)[-1]
+            items=[]
+            for src,alt in re.findall(r'<img[^>]+src="([^"]+)"[^>]*(?:alt="([^"]*)")?',sec):
+              low=src.lower()
+              if any(b in low for b in BAD): continue
+              if not re.search(r'\.(webp|jpg|jpeg|png)',low): continue
+              s=src
+              if s.startswith('/'): s='https://img.canzonsport.com'+s
+              elif not s.startswith('http'): s='https://img.canzonsport.com/'+s.lstrip('./')
+              elif 'canzonsport.com/images/' in s: s=s.replace('https://canzonsport.com/images/','https://img.canzonsport.com/images/')
+              if s not in [x[0] for x in items]: items.append((s,alt or 'Streetwear item'))
+              if len(items)>=14: break
+            print('STREETWEAR items',len(items)); [print(i+1,x) for i,x in enumerate(items)]
+            if len(items)<14: raise SystemExit('fewer than 14 streetwear items found, not changing hero')
+            html=re.sub(r'<style id="cz-hero3d">.*?</style>','',html,flags=re.S); html=re.sub(r'<script id="cz-hero3d-js">.*?</script>','',html,flags=re.S); html=re.sub(r'<div class="cz-bg" aria-hidden="true"></div>','',html)
+            html=re.sub(r'<meta[^>]*claude:viewport-fit-sides[^>]*>\s*','',html)
+            css='<style id="cz-hero3d">.cz-hero-bg{position:relative!important;overflow:hidden!important;background:#071a33!important}.cz-hero-bg>*{position:relative;z-index:2}.cz-bg{position:absolute;inset:0;z-index:0;perspective:1200px;background:#071a33}.cz-bg img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 28%;opacity:0;transform:scale(1.07) rotateY(-4deg);transition:opacity 1.1s ease,transform 6.5s ease}.cz-bg img.on{opacity:.58;transform:scale(1.15) rotateY(3deg) translateX(-1.5%)}.cz-bg img.close.on{transform:scale(1.85) rotateY(2deg) translateX(2%)}.cz-bg:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(4,20,43,.95) 0%,rgba(4,20,43,.80) 42%,rgba(4,20,43,.28) 76%,rgba(4,20,43,.48) 100%)}.cz-hero-bg .hero-visual,.cz-hero-bg .hero-media,.cz-hero-bg .hero-card,.cz-hero-bg .hero-image,.cz-hero-bg .hero__visual,.cz-hero-bg .hero-showcase{display:none!important}.cz-hero-bg .hero-grid,.cz-hero-bg .hero-inner,.cz-hero-bg .hero-content-wrap{grid-template-columns:minmax(0,780px)!important}.cz-hero-bg hr{display:none!important}@media(max-width:760px){.cz-bg img{object-position:center 22%}.cz-bg:after{background:linear-gradient(180deg,rgba(4,20,43,.88),rgba(4,20,43,.62))}}@media(prefers-reduced-motion:reduce){.cz-bg img{transition:none;transform:none}}</style>'
+            js='<script id="cz-hero3d-js">(function(){var items='+json.dumps(items)+';var host=document.querySelector(".cz-hero-bg");if(!host)return;var bg=document.createElement("div");bg.className="cz-bg";bg.setAttribute("aria-hidden","true");host.insertBefore(bg,host.firstChild);var frames=[];items.forEach(function(it){frames.push([it[0],it[1],""]);frames.push([it[0],it[1]+" close-up","close"])});var imgs=frames.map(function(fr,i){var im=new Image();im.alt="";im.decoding="async";if(i<2)im.src=fr[0];im.dataset.src=fr[0];if(fr[2])im.className=fr[2];bg.appendChild(im);return im});var cur=0;function show(n){imgs.forEach(function(im,i){if(i===n||i===(n+1)%imgs.length){if(!im.src)im.src=im.dataset.src}im.classList.toggle("on",i===n)})}show(0);if(!matchMedia("(prefers-reduced-motion: reduce)").matches){setInterval(function(){cur=(cur+1)%imgs.length;show(cur)},3400)}})();</script>'
+            html=html.replace('</head>',css+'</head>',1); html=html.replace('</body>',js+'</body>',1)
+            m=re.search(r'<section[^>]*class="([^"]*hero[^"]*)"[^>]*>',html,re.I)
+            if not m: raise SystemExit('hero section not found')
+            tag=m.group(0)
+            if 'cz-hero-bg' not in tag: html=html[:m.start()]+tag.replace(m.group(1),m.group(1)+' cz-hero-bg',1)+html[m.end():]
+            print('hero tag',tag[:300])
+            if html==orig: print('streetwear unchanged'); return
+            open(f,'w',encoding='utf-8').write(html); print('streetwear size',len(orig),'->',len(html))
+            if commit_push([f],'Streetwear hero: big background 3D animation, 14 items full and close-up'): r2_upload([f])
+          if MODE=='streetwear': streetwear(); sys.exit(0)
+          if MODE=='audit':
+            prod=nooff=vis=catp=noprice=claude=ogbad=0; lt3=[]; zero=[]; cand=[]
+            for f in ALL:
+              h=read(f); ph=photos(h)
+              if 'claude:viewport-fit-sides' in h: claude+=1
+              isprod=False
+              for m,data in ld(h):
+                if data is None: continue
+                for pr in products(data):
+                  isprod=True
+                  if 'offers' not in pr and 'review' not in pr and 'aggregateRating' not in pr:
+                    nooff+=1; p=get_price(f,h)
+                    if p and p[2]=='visible': vis+=1
+                    elif p: catp+=1
+                    else: noprice+=1; print('NOPRICE',f)
+              if isprod: prod+=1
+              if len(ph)<3: lt3.append((f,len(ph)))
+              if len(ph)==0: zero.append(f)
+              if needs(f,h): cand.append(f)
+            print(f'AUDIT total_html={len(ALL)} product_pages={prod} product_no_offers={nooff} price_visible={vis} price_category={catp} price_none={noprice} claude_meta={claude} candidates={len(cand)} photos_lt3={len(lt3)} photos_0={len(zero)} categories_with_price={len(CAT)}')
+            print('LT3_LIST'); [print(x) for x in lt3[:200]]
+            print('CANDIDATE_FIRST20',cand[:20])
+            for f in ['yoga-athleisure-manufacturer.html','cycling-apparel-manufacturer.html','streetwear-manufacturer.html','yoga-set-cz-ys175-ribbed-seamless-two-tone-panel-workout-set.html']:
+              h=read(f); t=re.search(r'<title>(.*?)</title>',h,re.S); print('TITLE',f,t.group(1).strip() if t else None); print('PHOTOS',f,photos(h)[:5])
+              nh,r,p,ph=transform(f,h); print('DRY',f,r,p,'size',len(h),len(nh))
+            h=read('streetwear-manufacturer.html'); i=h.lower().find('hero'); print('STREETWEAR_HERO_SNIPPET',re.sub(r'\s+',' ',h[max(0,i-200):i+2500]))
+            sys.exit(0)
+          cand=FILES if FILES else [f for f in ALL if needs(f,read(f))]
+          print(f'READY candidates={len(cand)} mode={MODE} start={START} count={COUNT}')
+          batches=[cand[START:START+COUNT]] if MODE=='apply' else [cand[i:i+1000] for i in range(START,len(cand),1000)]
+          total_changed=total_uploaded=0
+          for bi,batch in enumerate(batches,1):
+            changed=[]
+            for f in batch:
+              h=read(f); nh,r,p,ph=transform(f,h)
+              if nh!=h:
+                if '</html>' not in nh: print('SKIP broken',f); continue
+                open(f,'w',encoding='utf-8').write(nh); changed.append(f)
+              else: print('UNCHANGED',f,r,p)
+            print(f'BATCH {bi}/{len(batches)} ready={len(batch)} changed={len(changed)}',flush=True)
+            if changed and commit_push(changed,f'Fix product snippets batch {bi}: AggregateOffer, 3 photos, og:image ({len(changed)} files)'):
+              total_uploaded+=r2_upload(changed); total_changed+=len(changed)
+            print(f'PROGRESS changed={total_changed} uploaded={total_uploaded}',flush=True)
+          print(f'DONE changed={total_changed} uploaded={total_uploaded}')
+          PY
+          python3 /tmp/fix.py
