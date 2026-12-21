@@ -1,0 +1,124 @@
+name: hero-exact-demo-20261222
+on:
+  push:
+    paths: ['.github/workflows/hero-exact-demo-20261222.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply exact demo hero and streetwear style banners
+        run: |
+          python3 - <<'PY'
+          import re, json, glob
+          CSS = r'''<style id="cz-hero3d">
+          .cz-hero-bg{position:relative!important;overflow:hidden!important;text-align:left!important;background:linear-gradient(135deg,#06122b 0%,#0a1c40 55%,#0e2450 100%)!important;min-height:max(560px,calc(100svh - 118px));display:flex!important;align-items:center}
+          .cz-hero-bg::after{display:none!important}
+          .cz-hero-bg>*{position:relative;z-index:2;width:100%}
+          .cz-bg{position:absolute;inset:0;z-index:0;perspective:1400px;overflow:hidden;background:linear-gradient(135deg,#06122b,#0a1c40 55%,#0e2450)}
+          .cz-wrap{position:absolute;inset:-4%;transform-style:preserve-3d;transform-origin:44% 36%;will-change:transform}
+          .cz-bg img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 30%;transform-origin:44% 36%;opacity:0;transition:opacity .9s ease}
+          .cz-bg img.on{opacity:1}
+          .cz-scrim{position:absolute;inset:0;z-index:3;background:linear-gradient(90deg,rgba(6,18,43,.95) 0%,rgba(6,18,43,.78) 36%,rgba(6,18,43,.34) 66%,rgba(6,18,43,.06) 100%),linear-gradient(0deg,rgba(6,18,43,.55),rgba(6,18,43,0) 34%)}
+          .cz-hero-bg .cz3d-stage,.cz-hero-bg .cz3d-meta,.cz-hero-bg .hero-visual,.cz-hero-bg .hero-img,.cz-hero-bg .hero-image,.cz-hero-bg .hero-media{display:none!important}
+          .cz-hero-bg .hero-grid,.cz-hero-bg .hero-inner,.cz-hero-bg .hero-content-wrap{grid-template-columns:minmax(0,620px)!important}
+          .cz-hero-bg .hero-copy,.cz-hero-bg .page-hero-inner{max-width:620px;margin-left:0;text-align:left}
+          .cz-hero-bg h1{font-family:Anton,Impact,sans-serif!important;font-size:clamp(42px,5.4vw,80px)!important;line-height:.98!important;letter-spacing:.01em}
+          .cz-hero-bg p{max-width:620px}
+          .cz-hero-bg hr{display:none!important}
+          .cz-ui{position:absolute;inset:0;z-index:3;pointer-events:none;font-family:Inter,Arial,sans-serif}
+          .cz-phase{position:absolute;top:26px;right:34px;background:#e0231a;color:#fff;font-weight:800;font-size:12px;letter-spacing:.18em;padding:9px 14px;border-radius:999px;text-transform:uppercase;box-shadow:0 10px 30px rgba(224,35,26,.35)}
+          .cz-detail{position:absolute;right:34px;bottom:64px;color:#fff;text-align:right;font-weight:800;font-size:clamp(16px,1.6vw,22px);text-shadow:0 2px 18px rgba(0,0,0,.65);max-width:42vw}
+          .cz-detail small{display:block;color:#ff3b2f;font-size:11px;letter-spacing:.22em;text-transform:uppercase;margin-bottom:5px}
+          .cz-counter{position:absolute;left:34px;bottom:34px;color:#fff;font-weight:800;letter-spacing:.16em;font-size:13px;text-shadow:0 2px 14px rgba(0,0,0,.6)}
+          .cz-counter b{color:#ff3b2f;font-size:20px}
+          .cz-dots{position:absolute;right:34px;bottom:36px;display:flex;gap:7px}
+          .cz-dots i{width:8px;height:8px;border-radius:99px;background:rgba(255,255,255,.35);transition:all .4s}
+          .cz-dots i.on{width:26px;background:#ff3b2f}
+          .cz-progress{position:absolute;left:0;bottom:0;height:4px;width:100%;background:rgba(255,255,255,.16)}
+          .cz-progress i{display:block;height:100%;width:0;background:linear-gradient(90deg,#e0231a,#ff3b2f)}
+          @media(max-width:760px){.cz-hero-bg{min-height:max(560px,calc(100svh - 96px))}.cz-bg img{object-position:50% 24%}.cz-scrim{background:linear-gradient(180deg,rgba(6,18,43,.88),rgba(6,18,43,.55) 55%,rgba(6,18,43,.82))}.cz-phase{top:16px;right:16px}.cz-detail{right:16px;bottom:70px;max-width:72vw}.cz-counter{left:16px;bottom:26px}.cz-dots{right:16px;bottom:28px;gap:5px}.cz-dots i{width:6px;height:6px}.cz-dots i.on{width:18px}}
+          @media(prefers-reduced-motion:reduce){.cz-bg img{transition:none}}
+          </style>'''
+          JS = r'''<script id="cz-hero3d-js">
+          (function(){
+          var items=__ITEMS__;
+          if(!items.length)return;
+          var host=document.querySelector('.cz-hero-bg')||document.querySelector('section.hero,section.page-hero,.hero');
+          if(!host)return;
+          host.classList.add('cz-hero-bg');
+          var bg=document.createElement('div');bg.className='cz-bg';bg.setAttribute('aria-hidden','true');
+          bg.innerHTML='<div class="cz-wrap"><img alt=""><img alt=""></div><div class="cz-scrim"></div>';
+          host.insertBefore(bg,host.firstChild);
+          var ui=document.createElement('div');ui.className='cz-ui';ui.setAttribute('aria-hidden','true');
+          ui.innerHTML='<div class="cz-phase">Full view</div><div class="cz-detail"><small>Now showing</small><span></span></div><div class="cz-counter"></div><div class="cz-dots"></div><div class="cz-progress"><i></i></div>';
+          host.appendChild(ui);
+          var wrap=bg.querySelector('.cz-wrap'),imgs=bg.querySelectorAll('img'),phase=ui.querySelector('.cz-phase'),detail=ui.querySelector('.cz-detail span'),counter=ui.querySelector('.cz-counter'),dotsBox=ui.querySelector('.cz-dots'),bar=ui.querySelector('.cz-progress i');
+          var copy=host.querySelector('.hero-grid,.hero-inner,.hero-content-wrap,.wrap');
+          function label(it){var s=(it[1]||'').trim();var f=(it[0]||'').split('/').pop().split('?')[0].replace(/\.[a-z]+$/i,'');var p=f.replace(/^cz-[a-z0-9]+-?/i,'').replace(/[-_]+/g,' ').replace(/\b\d+\b/g,'').trim();if(p.length>3&&!/^cz/i.test(p)&&!/styles banner|catalog|collection/i.test(p))return p.replace(/\b\w/g,function(c){return c.toUpperCase()});if(s&&!/item$/i.test(s))return s;var h=document.querySelector('h1');return h?h.textContent.trim().replace(/\s+/g,' '):(s||'Canzon Sport');}
+          items.forEach(function(_,i){var d=document.createElement('i');if(i===0)d.className='on';dotsBox.appendChild(d);});
+          var dots=dotsBox.querySelectorAll('i');
+          var idx=0,front=0,DUR=5600,start=null,raf=null,running=false;
+          var reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          function pad(n){return (n<10?'0':'')+n;}
+          function meta(){detail.textContent=label(items[idx]);counter.innerHTML='<b>'+pad(idx+1)+'</b> / '+pad(items.length);dots.forEach(function(d,j){d.classList.toggle('on',j===idx);});var pre=new Image();pre.src=items[(idx+1)%items.length][0];}
+          function show(i){idx=(i+items.length)%items.length;var next=imgs[1-front],old=imgs[front];next.src=items[idx][0];next.style.zIndex=2;old.style.zIndex=1;next.classList.add('on');old.classList.remove('on');front=1-front;meta();}
+          imgs[0].src=items[0][0];imgs[0].style.zIndex=2;imgs[0].classList.add('on');meta();
+          function ease(t){return t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;}
+          function frame(now){if(start===null)start=now;var el=now-start;if(el>=DUR){start=now;el=0;show(idx+1);}var p=el/DUR;var ph=p>=.45?'Close-up detail':'Full view';if(phase.textContent!==ph)phase.textContent=ph;bar.style.width=(p*100)+'%';var maxS=window.innerWidth<=760?1.13:1.42;var s=1+(maxS-1)*ease(p);var t=now/1000;wrap.style.transform='translateY('+(Math.sin(t*.9)*8).toFixed(2)+'px) rotateX('+(Math.sin(t*.7)*1.3).toFixed(2)+'deg) rotateY('+(Math.cos(t*.55)*1.8).toFixed(2)+'deg) scale('+s.toFixed(4)+')';if(copy)copy.style.transform='translateY('+(Math.sin(t*.9)*-6).toFixed(2)+'px)';if(running)raf=requestAnimationFrame(frame);}
+          function play(){if(running||reduced)return;running=true;start=null;raf=requestAnimationFrame(frame);}
+          function pause(){running=false;if(raf)cancelAnimationFrame(raf);raf=null;}
+          if('IntersectionObserver' in window){new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting)play();else pause();});},{threshold:.05}).observe(host);}else{play();}
+          document.addEventListener('visibilitychange',function(){if(document.hidden)pause();else play();});
+          })();
+          </script>'''
+          CARDS={
+           'custom-t-shirts.html':('images/Canzon_Sport_T-Shirt_Styles_Banner.png','T-Shirt Styles'),
+           'custom-hoodies.html':('images/CanZon_Hoodie_Styles_Catalog.png','Hoodie Styles'),
+           'custom-sweatpants.html':('images/Canzon_Sport_Jogger_Styles_Collection.png','Sweatpants & Jogger Styles'),
+           'custom-sweatshirts.html':('images/Canzon_Sport_Sweatshirt_Styles.png','Sweatshirt Styles'),
+           'heavyweight-hoodie-manufacturer.html':('images/Heavyweight_Hoodie_Styles_Catalog.png','Heavyweight Hoodie Styles'),
+          }
+          pages=0;changed=0;total=0;hits={}
+          for path in sorted(glob.glob('*.html')):
+              s=open(path,encoding='utf-8',errors='ignore').read();orig=s
+              if 'cz-hero3d' not in s: continue
+              m=re.search(r'var items=(\[.*?\]);',s,re.S)
+              if not m:
+                  print('NO ITEMS',path);continue
+              items=json.loads(m.group(1))
+              if path=='streetwear-manufacturer.html':
+                  for href,(banner,lab) in CARDS.items():
+                      pat=re.compile(r'(<a[^>]*class="prod-card"[^>]*href="'+re.escape(href)+r'"[^>]*>\s*<img[^>]*src=")([^"]+)(")')
+                      mm=pat.search(s)
+                      if mm:
+                          old=mm.group(2);hits[href]=old
+                          s=pat.sub(lambda x:x.group(1)+banner+'?v=20261222'+x.group(3),s,count=1)
+                          for it in items:
+                              if it[0]==old:
+                                  it[0]=banner+'?v=20261222';it[1]=lab
+                      else:
+                          hits[href]='CARD NOT FOUND'
+              if path in CARDS and items:
+                  banner,lab=CARDS[path]
+                  items[0]=[banner+'?v=20261222',lab]
+              pages+=1;total+=len(items)
+              s=re.sub(r'<style id="cz-hero3d">.*?</style>',lambda _:CSS,s,count=1,flags=re.S)
+              js=JS.replace('__ITEMS__',json.dumps(items,ensure_ascii=False))
+              s=re.sub(r'<script id="cz-hero3d-js">.*?</script>',lambda _:js,s,count=1,flags=re.S)
+              if s!=orig:
+                  open(path,'w',encoding='utf-8').write(s);changed+=1
+          print('HERO_PAGES',pages,'CHANGED',changed,'TOTAL_ITEMS',total)
+          print('CARD_HITS',json.dumps(hits))
+          PY
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "No changes"; else git commit -m "Exact demo 3D hero all categories + streetwear style banners"; git pull --rebase origin main; git push; fi
