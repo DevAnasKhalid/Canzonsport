@@ -10,9 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Apply exact demo hero and streetwear style banners
+        - name: Apply exact demo hero and streetwear style banners
         run: |
           python3 - <<'PY'
           import re, json, glob
