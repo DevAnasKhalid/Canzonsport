@@ -1,0 +1,51 @@
+name: streetwear-vbump-20261222
+on:
+  push:
+    paths: ['.github/workflows/streetwear-vbump-20261222.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            streetwear-manufacturer.html
+            custom-t-shirts.html
+            custom-hoodies.html
+            custom-sweatpants.html
+            custom-sweatshirts.html
+            heavyweight-hoodie-manufacturer.html
+            oversized-t-shirts.html
+            puff-print-hoodies.html
+          sparse-checkout-cone-mode: false
+      - name: Bump Oversized and Puff banner version past cached 404
+        run: |
+          python3 - <<'PY'
+          import glob
+          files=['canzon_oversized_boxy_tshirts_1200x900.png','canzon_puff_print_hoodie_styles_1200x900.png']
+          for p in glob.glob('*.html'):
+            s=open(p,encoding='utf-8',errors='ignore').read();o=s
+            for b in files:
+              s=s.replace(b+'?v=20261222',b+'?v=20261222b')
+              s=s.replace(b+'"',b+'?v=20261222b"')
+            if s!=o:
+              open(p,'w',encoding='utf-8').write(s);print('BUMPED',p)
+          print('DONE')
+          PY
+      - name: Upload pages to site bucket
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL_S3: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          AWS_DEFAULT_REGION: auto
+        run: |
+          for f in *.html; do aws s3 cp "$f" "s3://canzonsport-site/$f" --cache-control "public, max-age=300" --content-type "text/html; charset=utf-8"; echo "UPLOADED $f"; done
+      - name: Commit version bump
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- '*.html'
+          if git diff --cached --quiet; then echo "No changes"; else git commit -m "Streetwear Oversized+Puff banners: v=20261222b past cached 404"; git push; fi
