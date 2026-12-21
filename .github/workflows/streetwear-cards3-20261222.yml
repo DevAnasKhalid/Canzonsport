@@ -1,0 +1,46 @@
+name: streetwear-cards3-20261222
+on:
+  push:
+    paths: ['.github/workflows/streetwear-cards3-20261222.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            streetwear-manufacturer.html
+          sparse-checkout-cone-mode: false
+      - name: Replace blank card photos with style banners
+        run: |
+          python3 - <<'PY'
+          import re
+          path='streetwear-manufacturer.html'
+          s=open(path,encoding='utf-8').read();orig=s
+          CARDS=[
+           ('custom-t-shirts-1.webp','images/Canzon_Sport_T-Shirt_Styles_Banner.png?v=20261222'),
+           ('custom-hoodies-1.webp','images/CanZon_Hoodie_Styles_Catalog.png?v=20261222'),
+           ('custom-sweatpants-1.webp','images/Canzon_Sport_Jogger_Styles_Collection.png?v=20261222'),
+           ('custom-sweatshirts-1.webp','images/Canzon_Sport_Sweatshirt_Styles.png?v=20261222'),
+           ('heavyweight-hoodie-manufacturer-1.webp','images/Heavyweight_Hoodie_Styles_Catalog.png?v=20261222'),
+           ('oversized-t-shirts-1.webp','images/canzon_oversized_boxy_tshirts_1200x900.png?v=20261222'),
+           ('puff-print-hoodies-1.webp','images/canzon_puff_print_hoodie_styles_1200x900.png?v=20261222'),
+          ]
+          i=s.find('CHOOSE A PRODUCT')
+          print('CHOOSE_CTX',s[i:i+900].replace(chr(10),' ') if i>=0 else 'NOT FOUND')
+          for fn,new in CARDS:
+              pat=re.compile(r'(?:https://img\.canzonsport\.com/)?(?:images/)?'+re.escape(fn))
+              s,n=pat.subn(new,s)
+              print(fn,'REPLACED_ALL',n)
+          if s!=orig:
+              open(path,'w',encoding='utf-8').write(s);print('FILE_CHANGED')
+          PY
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add streetwear-manufacturer.html
+          if git diff --cached --quiet; then echo "No changes"; else git commit -m "Streetwear boxes: detailed style banners for 7 products"; git push; fi
