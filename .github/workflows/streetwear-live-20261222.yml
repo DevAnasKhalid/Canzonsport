@@ -1,0 +1,68 @@
+name: streetwear-live-20261222
+on:
+  push:
+    paths: ['.github/workflows/streetwear-live-20261222.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            streetwear-manufacturer.html
+            custom-t-shirts.html
+            custom-hoodies.html
+            custom-sweatpants.html
+            custom-sweatshirts.html
+            heavyweight-hoodie-manufacturer.html
+            oversized-t-shirts.html
+            puff-print-hoodies.html
+            /images/Canzon_Sport_T-Shirt_Styles_Banner.png
+            /images/CanZon_Hoodie_Styles_Catalog.png
+            /images/Canzon_Sport_Jogger_Styles_Collection.png
+            /images/Canzon_Sport_Sweatshirt_Styles.png
+            /images/Heavyweight_Hoodie_Styles_Catalog.png
+            /images/canzon_oversized_boxy_tshirts_1200x900.png
+            /images/canzon_puff_print_hoodie_styles_1200x900.png
+          sparse-checkout-cone-mode: false
+      - name: Fix banner URLs and labels
+        run: |
+          python3 - <<'PY'
+          import glob, re
+          banners=['Canzon_Sport_T-Shirt_Styles_Banner.png','CanZon_Hoodie_Styles_Catalog.png','Canzon_Sport_Jogger_Styles_Collection.png','Canzon_Sport_Sweatshirt_Styles.png','Heavyweight_Hoodie_Styles_Catalog.png','canzon_oversized_boxy_tshirts_1200x900.png','canzon_puff_print_hoodie_styles_1200x900.png']
+          for p in glob.glob('*.html'):
+              s=open(p,encoding='utf-8',errors='ignore').read();o=s
+              for b in banners:
+                  s=s.replace('images/'+b,'https://img.canzonsport.com/images/'+b)
+              s=s.replace('https://img.canzonsport.com/https://img.canzonsport.com/','https://img.canzonsport.com/')
+              if s!=o:
+                  open(p,'w',encoding='utf-8').write(s);print('FIXED',p)
+          print('DONE')
+          PY
+      - name: Upload banners to img bucket
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_IMG_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_IMG_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL_S3: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          AWS_DEFAULT_REGION: auto
+        run: |
+          ls -la images/
+          for f in images/*.png; do aws s3 cp "$f" "s3://canzonsport-img/images/$(basename "$f")" --cache-control "public, max-age=31536000, immutable" --content-type "image/png"; done
+          echo BANNERS_UPLOADED
+      - name: Upload pages to site bucket
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL_S3: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          AWS_DEFAULT_REGION: auto
+        run: |
+          for f in *.html; do aws s3 cp "$f" "s3://canzonsport-site/$f" --cache-control "public, max-age=300" --content-type "text/html; charset=utf-8"; echo "UPLOADED $f"; done
+      - name: Commit URL fix
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- '*.html'
+          if git diff --cached --quiet; then echo "No changes"; else git commit -m "Streetwear banners: absolute img URLs, live"; git push; fi
