@@ -1,0 +1,52 @@
+name: streetwear-cards2-20261222
+on:
+  push:
+    paths: ['.github/workflows/streetwear-cards2-20261222.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            streetwear-manufacturer.html
+            oversized-t-shirts.html
+            puff-print-hoodies.html
+          sparse-checkout-cone-mode: false
+      - name: Replace oversized and puff print card photos
+        run: |
+          python3 - <<'PY'
+          import re, json
+          CARDS=[
+           ('https://img.canzonsport.com/images/oversized-t-shirts-1.webp','images/canzon_oversized_boxy_tshirts_1200x900.png?v=20261222','OVERSIZED','Oversized & Boxy T-Shirt Styles','oversized-t-shirts.html'),
+           ('https://img.canzonsport.com/images/puff-print-hoodies-1.webp','images/canzon_puff_print_hoodie_styles_1200x900.png?v=20261222','PUFF PRINT HOODIES','Puff Print Hoodie Styles','puff-print-hoodies.html'),
+          ]
+          path='streetwear-manufacturer.html'
+          s=open(path,encoding='utf-8').read();orig=s
+          for old,new,title,lab,sub in CARDS:
+              pat=re.compile(r'(<img[^>]*src=")'+re.escape(old)+r'("[^>]*>(?:(?!</a>).){0,500}?<h3>'+re.escape(title)+r')',re.S)
+              s,n=pat.subn(lambda x:x.group(1)+new+x.group(2),s,count=1)
+              print(title,'CARD_REPLACED',n)
+              s=s.replace('"'+old+'","Streetwear item"','"'+new+'","'+lab+'"')
+          if s!=orig:
+              open(path,'w',encoding='utf-8').write(s);print('STREETWEAR_CHANGED')
+          for old,new,title,lab,sub in CARDS:
+              t=open(sub,encoding='utf-8').read();o=t
+              m=re.search(r'var items=(\[.*?\]);',t,re.S)
+              if m:
+                  items=json.loads(m.group(1))
+                  if items:
+                      items[0]=[new,lab]
+                      t=t[:m.start(1)]+json.dumps(items,ensure_ascii=False)+t[m.end(1):]
+              if t!=o:
+                  open(sub,'w',encoding='utf-8').write(t);print(sub,'HERO_FIRST_ITEM_SET')
+          PY
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add streetwear-manufacturer.html oversized-t-shirts.html puff-print-hoodies.html
+          if git diff --cached --quiet; then echo "No changes"; else git commit -m "Oversized boxy and puff print boxes: style banners"; git push; fi
