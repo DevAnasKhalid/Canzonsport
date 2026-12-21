@@ -1,0 +1,48 @@
+name: streetwear-cards-20261222
+on:
+  push:
+    paths: ['.github/workflows/streetwear-cards-20261222.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            streetwear-manufacturer.html
+          sparse-checkout-cone-mode: false
+      - name: Replace streetwear card photos with style banners
+        run: |
+          python3 - <<'PY'
+          import re, json
+          path='streetwear-manufacturer.html'
+          s=open(path,encoding='utf-8').read();orig=s
+          CARDS=[
+           ('https://img.canzonsport.com/images/custom-t-shirts-1.webp','images/Canzon_Sport_T-Shirt_Styles_Banner.png?v=20261222','T-SHIRTS','T-Shirt Styles'),
+           ('https://img.canzonsport.com/images/custom-hoodies-1.webp','images/CanZon_Hoodie_Styles_Catalog.png?v=20261222','HOODIES','Hoodie Styles'),
+           ('https://img.canzonsport.com/images/custom-sweatpants-1.webp','images/Canzon_Sport_Jogger_Styles_Collection.png?v=20261222','SWEATPANTS','Sweatpants & Jogger Styles'),
+           ('https://img.canzonsport.com/images/custom-sweatshirts-1.webp','images/Canzon_Sport_Sweatshirt_Styles.png?v=20261222','SWEATSHIRTS','Sweatshirt Styles'),
+           ('https://img.canzonsport.com/images/heavyweight-hoodie-manufacturer-1.webp','images/Heavyweight_Hoodie_Styles_Catalog.png?v=20261222','HEAVYWEIGHT HOODIES','Heavyweight Hoodie Styles'),
+          ]
+          for old,new,title,lab in CARDS:
+              pat=re.compile(r'(<img[^>]*src=")'+re.escape(old)+r'("[^>]*>(?:(?!</a>).){0,500}?<h3>'+re.escape(title)+r')',re.S)
+              s,n=pat.subn(lambda x:x.group(1)+new+x.group(2),s,count=1)
+              print(title,'CARD_REPLACED',n,'OLD_OCCURRENCES_BEFORE',orig.count(old))
+              if n==0:
+                  for mm in re.finditer(re.escape(old),s):
+                      print('CTX',title,s[max(0,mm.start()-160):mm.start()+160].replace(chr(10),' ')[:320])
+              s=s.replace('"'+old+'","Streetwear item"','"'+new+'","'+lab+'"')
+          if s!=orig:
+              open(path,'w',encoding='utf-8').write(s);print('FILE_CHANGED')
+          else:
+              print('NO_CHANGE')
+          PY
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add streetwear-manufacturer.html
+          if git diff --cached --quiet; then echo "No changes"; else git commit -m "Streetwear product boxes: detailed style banners"; git push; fi
