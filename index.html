@@ -212,7 +212,7 @@ function search(go){
         var eb=codeOf(b)==="CZ-"+p.prefix+p.num.padStart(3,"0")?0:1;
         return ea-eb;
       });
-      if(part.length){list(part);return;}
+      if(part.length){if(go){location.href=part[0];return;}list(part);return;}
       show('<div class="cz-search-msg">No style found for '+esc(raw)+". Check the code, e.g. CZ-C029.</div>");
     };
     if(shards[p.prefix])run();
@@ -226,7 +226,7 @@ function search(go){
       var t=fn.replace(/-/g," ");
       return words.every(function(w){return t.indexOf(w)>-1;});
     });
-    if(hits.length){
+    if(go&&hits.length){location.href=hits[0];return;}if(hits.length){
       show(hits.slice(0,8).map(function(fn){
         return '<a href="'+esc(fn)+'"><span>'+esc(title(fn))+"</span></a>";
       }).join("")+'<div class="cz-search-msg">Tip: type a product code like CZ-C029 to go straight to a style.</div>');
