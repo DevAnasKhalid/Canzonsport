@@ -1,0 +1,50 @@
+# Build image sitemaps (product photos for Google Images) and add them to sitemap.xml.
+# Runs by hand, or by itself when the script changes. Safe to run again.
+name: Build image sitemap
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/scripts/image_sitemap.py
+      - .github/workflows/image-sitemap.yml
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: image-sitemap
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            /*.html
+            /*.xml
+            /.github/
+          sparse-checkout-cone-mode: false
+      - name: Build image sitemaps
+        run: python3 .github/scripts/image_sitemap.py
+      - name: Commit and push
+        run: |
+          git config user.name "DevAnasKhalid"
+          git config user.email "canzonsport@gmail.com"
+          git add -A sitemap.xml sitemap-images-*.xml
+          git diff --cached --quiet && echo "no change" && exit 0
+          git commit -m "SEO: image sitemaps for Google Images"
+          for i in 1 2 3 4 5 6; do
+            git push && break
+            git fetch --depth=20 origin main && git rebase origin/main || { git rebase --abort; sleep 15; }
+          done
+      - name: Start sync to Cloudflare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run sync-to-r2.yml --repo "$GITHUB_REPOSITORY" || true

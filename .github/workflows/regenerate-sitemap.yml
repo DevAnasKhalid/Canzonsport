@@ -53,11 +53,12 @@ jobs:
               fh.write("</sitemapindex>\n")
           PYEOF
           python3 /tmp/sitemap.py
+          python3 .github/scripts/image_sitemap.py
       - name: Commit and push
         run: |
           git config user.name "DevAnasKhalid"
           git config user.email "canzonsport@gmail.com"
-          git add sitemap.xml sitemap-*.xml
+          git add -A sitemap.xml sitemap-*.xml
           git diff --cached --quiet && echo "no change" && exit 0
           git commit -m "Regenerate sitemap with December pages"
           for i in 1 2 3 4 5 6; do
